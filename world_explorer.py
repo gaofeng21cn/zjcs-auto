@@ -42,6 +42,8 @@ AVATAR_CENTER = (358, 660)
 
 # Safe clickable map playfield (strictly excludes top bars, minimap, right icons, quest/chat/nav)
 SAFE_MAP_RECT = (45, 135, 545, 895)  # x1, y1, x2, y2
+# Tight top-right stamina digits box matching maazjcs EnergyMainNumbers (excludes left lightning icon)
+STAMINA_TIGHT_ROI = [610, 20, 105, 70]
 
 MODAL_CONFIRM_WORDS = ("确定", "确认", "继续", "前往", "进入", "领取", "挑战", "开始战斗", "进入战斗")
 
@@ -119,17 +121,22 @@ def _tap(sess: "MaaSession", x: int, y: int, jitter: int = 4) -> None:
 def _parse_stamina(
     items: list[tuple[str, tuple[int, int, int, int]]],
     require_roi_bounds: bool = True,
+    ref_stamina: int | None = None,
 ) -> int | None:
     for txt, (x, y, _, _) in items:
         if (not require_roi_bounds) or (y < 95 and x > 500):
             m = re.search(r"(\d+)\s*/\s*600", txt.replace(" ", ""))
             if m:
                 raw_d = m.group(1)
+                # Ignore clipped leading-digit artifacts like "00/600" or "05/600", while keeping true 0..9/600
+                if len(raw_d) >= 2 and raw_d.startswith("0"):
+                    continue
                 if len(raw_d) <= 2:
                     prefix_tokens = [
                         (dx, d_txt)
                         for d_txt, (dx, dy, dw, _) in items
                         if d_txt.isdigit()
+                        and dx >= 605
                         and 1 <= len(d_txt) <= 2
                         and abs(dy - y) <= 18
                         and 0 <= x - (dx + dw) <= 28
@@ -137,18 +144,65 @@ def _parse_stamina(
                     if prefix_tokens:
                         prefix_tokens.sort(key=lambda item: item[0], reverse=True)
                         combined = prefix_tokens[0][1] + raw_d
-                        if int(combined) <= 1500:
-                            raw_d = combined
+                        if not (len(combined) >= 2 and combined.startswith("0")):
+                            comb_val = int(combined)
+                            base_val = int(raw_d)
+                            if comb_val <= 1500 and (
+                                ref_stamina is None
+                                or (comb_val <= ref_stamina + 25 and abs(comb_val - ref_stamina) < abs(base_val - ref_stamina))
+                            ):
+                                raw_d = combined
                 # Strip stray leading icon-misread digits on >=4-digit OCR except real overflow 1xxx/600
                 if len(raw_d) >= 4:
-                    val = int(raw_d) if (len(raw_d) == 4 and raw_d.startswith("1")) else int(raw_d[-3:])
+                    if ref_stamina is not None and ref_stamina < 600:
+                        chosen = None
+                        for k in (len(raw_d) - 3, len(raw_d) - 2):
+                            if k <= 0:
+                                continue
+                            tail = raw_d[k:]
+                            if len(tail) >= 2 and tail.startswith("0"):
+                                continue
+                            c = int(tail)
+                            if 0 <= c <= ref_stamina + 25:
+                                chosen = c
+                                break
+                        val = chosen if chosen is not None else (
+                            int(raw_d) if (len(raw_d) == 4 and raw_d.startswith("1")) else int(raw_d[-3:])
+                        )
+                    else:
+                        val = int(raw_d) if (len(raw_d) == 4 and raw_d.startswith("1")) else int(raw_d[-3:])
                 else:
                     val = int(raw_d)
-                # Ignore clipped leading-digit artifacts like "5/600" or "00/600"
-                if val < 10 or val > 2000:
+
+                # Strip 1-2 icon-misread leading digits when reading spikes far above ref_stamina (e.g. 52->452, 17->417, 3->43)
+                if ref_stamina is not None and val > ref_stamina + 25 and len(raw_d) >= 2:
+                    for k in (1, 2):
+                        if k >= len(raw_d):
+                            break
+                        tail = raw_d[k:]
+                        if len(tail) >= 2 and tail.startswith("0"):
+                            continue
+                        c = int(tail)
+                        if 0 <= c <= ref_stamina + 15 and ((ref_stamina - c) <= 80 or raw_d[0] in ("4", "7")):
+                            val = c
+                            break
+
+                if val < 0 or val > 2000:
                     continue
                 return val
     return None
+
+
+def _read_stamina_tight(
+    sess: "MaaSession",
+    frame: np.ndarray,
+    ref_stamina: int | None = None,
+) -> int | None:
+    return _parse_stamina(
+        _ocr(sess, frame, roi=STAMINA_TIGHT_ROI),
+        require_roi_bounds=False,
+        ref_stamina=ref_stamina,
+    )
 
 
 def _verify_stamina_before_stop(
@@ -157,7 +211,7 @@ def _verify_stamina_before_stop(
     last_trusted_stamina: int | None,
     observed_stam: int,
 ) -> tuple[bool, int | None, bool]:
-    """Verify low stamina via multi-frame top-bar OCR and HomePage fallback on >100 single-step drops."""
+    """Verify low stamina via tight-ROI multi-frame OCR and HomePage fallback on >=15 drops or <10 clips."""
     from zjcs_cli import _is_on_home_screen, recover_to_home
 
     samples: list[int] = []
@@ -167,21 +221,27 @@ def _verify_stamina_before_stop(
         vf = sess.controller.post_screencap().wait().get()
         if vf is None:
             continue
-        s = _parse_stamina(_ocr(sess, vf, roi=[490, 0, 230, 110]), require_roi_bounds=False)
+        s = _read_stamina_tight(sess, vf, ref_stamina=last_trusted_stamina)
         if s is None:
-            s = _parse_stamina(_ocr(sess, vf), require_roi_bounds=True)
+            s = _parse_stamina(_ocr(sess, vf), require_roi_bounds=True, ref_stamina=last_trusted_stamina)
         if s is not None:
             samples.append(s)
 
     valid_high = [
         s
         for s in samples
-        if s >= min_stamina and not (last_trusted_stamina is not None and (last_trusted_stamina - s) > 100)
+        if s >= min_stamina
+        and not (last_trusted_stamina is not None and (last_trusted_stamina - s) > 60)
+        and not (last_trusted_stamina is not None and (s - last_trusted_stamina) > 40)
     ]
     if valid_high:
         return False, max(valid_high), False
 
-    needs_home_check = (last_trusted_stamina is None) or ((last_trusted_stamina - observed_stam) > 100)
+    needs_home_check = (
+        (last_trusted_stamina is None)
+        or ((last_trusted_stamina - observed_stam) >= 15)
+        or (observed_stam < 10)
+    )
     if not needs_home_check:
         return True, (min(samples) if samples else observed_stam), False
 
@@ -217,26 +277,35 @@ def _verify_stamina_before_stop(
             _tap(sess, 350, 1245, jitter=2)
             time.sleep(1.5)
 
-    home_samples: list[int] = []
+    home_tight_samples: list[int] = []
+    home_full_samples: list[int] = []
     for idx in range(2):
         if idx > 0:
             time.sleep(0.5)
         hf = sess.controller.post_screencap().wait().get()
         if hf is None:
             continue
-        hs_roi = _parse_stamina(_ocr(sess, hf, roi=[490, 0, 230, 110]), require_roi_bounds=False)
+        hs_roi = _read_stamina_tight(sess, hf, ref_stamina=last_trusted_stamina)
         if hs_roi is not None:
-            home_samples.append(hs_roi)
-        hs_full = _parse_stamina(_ocr(sess, hf), require_roi_bounds=True)
-        if hs_full is not None:
-            home_samples.append(hs_full)
+            home_tight_samples.append(hs_roi)
+        else:
+            hs_full = _parse_stamina(_ocr(sess, hf), require_roi_bounds=True, ref_stamina=last_trusted_stamina)
+            if hs_full is not None:
+                home_full_samples.append(hs_full)
 
-    home_stam = max(home_samples) if home_samples else None
+    pool = home_tight_samples or home_full_samples
+    if last_trusted_stamina is not None:
+        filtered = [s for s in pool if s <= last_trusted_stamina + 40]
+        if filtered:
+            pool = filtered
+    home_stam = sorted(pool)[len(pool) // 2] if pool else None
     if home_stam is not None and home_stam >= min_stamina:
         return False, home_stam, True
     if home_stam is not None and home_stam < min_stamina:
         return True, home_stam, True
-    if home_stam is None and last_trusted_stamina is not None and (last_trusted_stamina - observed_stam) > 100:
+    if home_stam is None and last_trusted_stamina is not None and (
+        (last_trusted_stamina - observed_stam) >= 15 or observed_stam < 10
+    ):
         return False, last_trusted_stamina, True
     return True, observed_stam, True
 
@@ -244,14 +313,26 @@ def _verify_stamina_before_stop(
 def _parse_quest_and_progress(items: list[tuple[str, tuple[int, int, int, int]]]) -> tuple[str | None, tuple[int, int] | None]:
     region_title = None
     prog = None
-    for txt, (x, y, _, _) in items:
-        if 940 <= y <= 1070 and x < 340:
-            if "探索" in txt or "深空" in txt or "前往" in txt:
-                if region_title is None:
-                    region_title = txt
-            m = re.search(r"(\d+)\s*/\s*(100|\d+)", txt)
+    quest_items = [(txt, (x, y, bw, bh)) for txt, (x, y, bw, bh) in items if 940 <= y <= 1070 and x < 340]
+    for txt, _ in quest_items:
+        if ("探索" in txt or "深空" in txt or "前往" in txt) and region_title is None:
+            region_title = txt
+        if prog is None:
+            m100 = re.search(r"(\d{1,3})\s*/\s*100(?!\d)", txt)
+            if m100:
+                cur = int(m100.group(1))
+                if 0 <= cur <= 100:
+                    prog = (cur, 100)
+    if prog is None and not (region_title and "探索" in region_title):
+        for txt, _ in quest_items:
+            if "探索" in txt:
+                continue
+            m = re.search(r"(\d{1,3})\s*/\s*(\d{1,3})", txt)
             if m:
-                prog = (int(m.group(1)), int(m.group(2)))
+                cur, total = int(m.group(1)), int(m.group(2))
+                if total >= 2 and 0 <= cur <= total:
+                    prog = (cur, total)
+                    break
     return region_title, prog
 
 
@@ -1093,7 +1174,7 @@ def run_world_explorer(
     missing_coords_streak = 0
     low_stamina_streak = 0
     last_trusted_stamina: int | None = (
-        initial_stamina if (initial_stamina is not None and 10 <= initial_stamina <= 2000) else None
+        initial_stamina if (initial_stamina is not None and 0 <= initial_stamina <= 2000) else None
     )
     stamina_clip_cooldown_until: float = 0.0
     cooldown_pts: list[tuple[int, int, float]] = []
@@ -1251,18 +1332,41 @@ def run_world_explorer(
         center_items = [(t, b) for t, b in items if 70 <= b[0] <= 580 and 240 <= b[1] <= 940]
         center_joined = " ".join(t for t, _ in center_items)
 
-        stam = _parse_stamina(items)
+        stam = _parse_stamina(items, ref_stamina=last_trusted_stamina)
+        need_tight_stam = (
+            stats.start_stamina is None
+            or (stam is None and (last_trusted_stamina is None or last_trusted_stamina <= 100))
+            or (stam is not None and (stam < min_stamina + 30 or 400 <= stam <= 499 or 700 <= stam <= 799))
+            or (
+                last_trusted_stamina is not None
+                and stam is not None
+                and ((last_trusted_stamina - stam) > 60 or (stam - last_trusted_stamina) > 40)
+            )
+        )
+        if need_tight_stam:
+            tight_stam = _read_stamina_tight(sess, frame, ref_stamina=last_trusted_stamina)
+            if tight_stam is not None:
+                stam = tight_stam
+
         suspect_stamina_drop = bool(
             stam is not None
             and last_trusted_stamina is not None
-            and (last_trusted_stamina - stam) > 100
+            and (
+                (last_trusted_stamina - stam) >= 20
+                or (stam < 10 and last_trusted_stamina >= 15)
+            )
         )
-        if stam is not None and not suspect_stamina_drop:
+        suspect_stamina_spike = bool(
+            stam is not None
+            and last_trusted_stamina is not None
+            and (stam - last_trusted_stamina) > 40
+        )
+        if stam is not None and not suspect_stamina_drop and not suspect_stamina_spike:
             if stats.start_stamina is None:
                 stats.start_stamina = stam
             stats.end_stamina = stam
             last_trusted_stamina = stam
-        elif stam is not None and stats.start_stamina is None:
+        elif stam is not None and stats.start_stamina is None and not suspect_stamina_spike:
             stats.start_stamina = stam
 
         quest_title, prog = _parse_quest_and_progress(items)
@@ -1309,9 +1413,13 @@ def run_world_explorer(
         # Progress & multi-map chaining detection
         progress_improved = False
         if prog is not None:
+            prev_prog = last_prog
             if stats.start_progress is None:
                 stats.start_progress = prog
-            if last_prog is not None and (prog[0] > last_prog[0] or (quest_title and last_region_name and quest_title != last_region_name)):
+            if prev_prog is not None and (
+                (prog[1] == prev_prog[1] and prog[0] > prev_prog[0])
+                or (quest_title and last_region_name and quest_title != last_region_name)
+            ):
                 progress_improved = True
                 no_progress_steps = 0
                 ug_no_prog = 0
@@ -1325,8 +1433,14 @@ def run_world_explorer(
             if quest_title:
                 last_region_name = quest_title
 
-            # If current map hit 100/100, clear detours, dedupe completion count & tap quest arrow to chain next objective!
-            if prog[0] >= prog[1] and prog[1] > 0:
+            # If current map hit 100/100 (or valid non-explore N/N), clear detours & chain next objective!
+            is_explore_prog = bool((quest_title and "探索" in quest_title) or (prev_prog is not None and prev_prog[1] == 100))
+            is_map_completed = (
+                prog == (100, 100)
+                if is_explore_prog
+                else (prog[1] >= 2 and prog[0] == prog[1])
+            )
+            if is_map_completed:
                 reg_key = quest_title or last_map_name_seen or f"{prog[0]}/{prog[1]}"
                 if reg_key not in completed_regions:
                     completed_regions.add(reg_key)
@@ -1956,7 +2070,7 @@ def run_world_explorer(
             continue
         missing_coords_streak = 0
 
-        # Stamina floor check with 3-frame debounce + multi-frame/HomePage anti-truncation verification
+        # Stamina floor check with 3-frame debounce + tight-ROI multi-frame/HomePage anti-truncation verification
         if stam is not None and stam < min_stamina:
             if suspect_stamina_drop and now < stamina_clip_cooldown_until:
                 low_stamina_streak = 0
@@ -1979,8 +2093,8 @@ def run_world_explorer(
                         stats.end_stamina = verified_stam
                     if suspect_stamina_drop or went_home:
                         stamina_clip_cooldown_until = time.monotonic() + min(
-                            300.0,
-                            max(120.0, max(0, (last_trusted_stamina or 0) - min_stamina) * 1.2),
+                            180.0,
+                            max(90.0, max(0, (last_trusted_stamina or 0) - min_stamina) * 1.2),
                         )
                     print(
                         f"[Step {stats.steps}] Stamina clip recovered -> {last_trusted_stamina}/600 "

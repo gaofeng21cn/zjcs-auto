@@ -327,19 +327,6 @@ def read_game_stats(sess: "MaaSession", go_home_first: bool = False) -> dict[str
                     if len(nums) >= 2:
                         stats["coins"] = nums[0]
                         stats["diamonds"] = nums[1]
-                m_stam = re.search(r"(\d+)\s*/\s*600", t.replace(" ", ""))
-                if m_stam:
-                    raw_d = m_stam.group(1)
-                    if len(raw_d) >= 4:
-                        val = int(raw_d) if (len(raw_d) == 4 and raw_d.startswith("1")) else int(raw_d[-3:])
-                    else:
-                        val = int(raw_d)
-                    # Guard against OCR clipping leading digits of 1200/600 or 415/600 into "00/600" / "5/600"
-                    if 10 <= val <= 2000 and not (
-                        val == 0 and any(p[0].isdigit() and len(p[0]) >= 3 and p[1][0] > 480 and p[1][1] < 85 for p in items)
-                    ):
-                        stats["stamina"] = f"{val}/600"
-                        stats["stamina_val"] = val
         if 240 <= y <= 310 and x >= 450:
             clean = t.replace("，", ",").replace("（", "(").replace("）", ")").replace(".", ",")
             m_coord = re.search(r"([^\d(]+)?\((\d+)\s*,\s*(\d+)\)", clean)
@@ -348,6 +335,18 @@ def read_game_stats(sess: "MaaSession", go_home_first: bool = False) -> dict[str
         if 940 <= y <= 1070 and x < 340:
             if "探索" in t or "深空" in t or re.search(r"\d+\s*/\s*\d+", t):
                 stats.setdefault("quest_lines", []).append(t)
+
+    from world_explorer import STAMINA_TIGHT_ROI, _parse_stamina
+
+    tight_stam = _parse_stamina(
+        _ocr_results(sess, frame, roi=STAMINA_TIGHT_ROI),
+        require_roi_bounds=False,
+    )
+    if tight_stam is None:
+        tight_stam = _parse_stamina(items, require_roi_bounds=True)
+    if tight_stam is not None:
+        stats["stamina"] = f"{tight_stam}/600"
+        stats["stamina_val"] = tight_stam
 
     if "quest_lines" in stats:
         stats["quest"] = " | ".join(stats.pop("quest_lines"))

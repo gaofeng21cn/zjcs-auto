@@ -57,6 +57,30 @@ class TestLocalVlmRescue(unittest.TestCase):
         assert dec is not None
         self.assertEqual((dec.action, dec.x, dec.y), ("tap", 468, 576))
 
+    def test_parse_repairs_shared_ore_malformed_json_variants(self) -> None:
+        cases = [
+            '{"reason":"点击共享矿石","action":"tap","x":499,638,"spend_risk":false}',
+            '{"reason":"点击共享矿石","action":"tap","x":499,638,"y":638,"spend_risk":false}',
+            '{"reason":"点击[共享矿石]","action":"tap","x":499,638,"y":638]',
+            '{"reason":"点击共享矿石","action":"tap","x":499,638]',
+            '{"reason":"点击共享矿石","action":"tap","x":499,638],"spend_risk":false}',
+            '{"reason":"点击共享矿石","action":"tap","x":[499,638],"spend_risk":false}',
+            '{"reason":"点击共享矿石","action":"tap","x":499,638, y":638,"spend_risk":false}',
+        ]
+        for raw in cases:
+            with self.subTest(raw=raw):
+                dec = parse_vlm_reply(raw, coord_mode="norm1000", width=720, height=1280)
+                self.assertIsNotNone(dec)
+                assert dec is not None
+                self.assertEqual((dec.action, dec.x, dec.y), ("tap", 359, 817))
+
+    def test_parse_repairs_swipe_missing_y_keys_and_trailing_bracket(self) -> None:
+        raw = '{"reason":"拖拽视野","action":"swipe","x":500,600,"x2":250,400]'
+        dec = parse_vlm_reply(raw, coord_mode="norm1000", width=720, height=1280)
+        self.assertIsNotNone(dec)
+        assert dec is not None
+        self.assertEqual((dec.action, dec.x, dec.y, dec.x2, dec.y2), ("swipe", 360, 768, 180, 512))
+
     def test_validate_blocks_rmb_and_diamond_spend(self) -> None:
         ocr = [
             ("超值礼包 ¥30", (200, 400, 320, 60)),

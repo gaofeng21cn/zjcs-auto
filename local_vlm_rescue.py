@@ -330,6 +330,61 @@ def _strip_thoughts_and_fences(raw: str) -> str:
     return text.strip()
 
 
+def _count_unquoted_brackets(text: str) -> tuple[int, int]:
+    """Count '[' and ']' outside double-quoted JSON string literals."""
+    open_b = 0
+    close_b = 0
+    in_str = False
+    escaped = False
+    for ch in text:
+        if escaped:
+            escaped = False
+            continue
+        if in_str:
+            if ch == "\\":
+                escaped = True
+            elif ch == '"':
+                in_str = False
+            continue
+        if ch == '"':
+            in_str = True
+        elif ch == "[":
+            open_b += 1
+        elif ch == "]":
+            close_b += 1
+    return open_b, close_b
+
+
+def _repair_json_snippet(snippet: str) -> str:
+    """Repair common 8B VLM JSON syntax glitches (missing quotes, leaked pairs, trailing ']')."""
+    s = snippet.strip()
+    open_b, close_b = _count_unquoted_brackets(s)
+    if s.endswith("]"):
+        s = (s[:-1] + "}") if close_b > open_b else (s + "}")
+    elif s.endswith("}") and close_b > open_b:
+        s = re.sub(r"\](\s*)\}$", r"\1}", s)
+
+    # Repair missing opening quote on JSON key, e.g. `, y":450` (must precede pair fixes)
+    s = re.sub(r'([,{]\s*)([A-Za-z_][A-Za-z0-9_]*)"\s*:', r'\1"\2":', s)
+
+    # Strip leaked y coordinate before explicit "y": / "y2":, e.g. `"x":499,638,"y":638`
+    s = re.sub(r'("x"\s*:\s*-?\d+(?:\.\d+)?)\s*,\s*-?\d+(?:\.\d+)?(?:\s*\])?(?=\s*,\s*"y"\s*:)', r"\1", s)
+    s = re.sub(r'("x2"\s*:\s*-?\d+(?:\.\d+)?)\s*,\s*-?\d+(?:\.\d+)?(?:\s*\])?(?=\s*,\s*"y2"\s*:)', r"\1", s)
+
+    # Supply missing "y": / "y2": key in coordinate pairs like `"x":499,638`
+    s = re.sub(r'("x"\s*:\s*-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)(?=\s*[,}])', r'\1,"y":\2', s)
+    s = re.sub(r'("x2"\s*:\s*-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)(?=\s*[,}])', r'\1,"y2":\2', s)
+
+    open_b, close_b = _count_unquoted_brackets(s)
+    if close_b > open_b:
+        s = re.sub(r'("x"\s*:\s*-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)\s*\](?=\s*[,}])', r'\1,"y":\2', s)
+        s = re.sub(r'("x2"\s*:\s*-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)\s*\](?=\s*[,}])', r'\1,"y2":\2', s)
+
+    # Strip trailing comma before closing brace
+    s = re.sub(r",\s*\}", "}", s)
+    return s
+
+
 def _extract_json_dict(raw: str) -> dict[str, Any] | None:
     cleaned = _strip_thoughts_and_fences(raw)
     try:
@@ -339,14 +394,23 @@ def _extract_json_dict(raw: str) -> dict[str, Any] | None:
     except Exception:
         pass
     start = cleaned.find("{")
-    end = cleaned.rfind("}")
-    if start != -1 and end > start:
-        snippet = cleaned[start : end + 1]
-        for candidate in (
-            snippet,
-            # Repair occasional missing opening quote on JSON key, e.g. `, y":450`
-            re.sub(r'([,{]\s*)([A-Za-z_][A-Za-z0-9_]*)"\s*:', r'\1"\2":', snippet),
-        ):
+    if start == -1:
+        return None
+    end_brace = cleaned.rfind("}")
+    end_bracket = cleaned.rfind("]")
+
+    snippets: list[str] = []
+    if end_bracket > end_brace and end_bracket > start:
+        snippets.append(cleaned[start : end_bracket + 1])
+    if end_brace > start:
+        snippets.append(cleaned[start : end_brace + 1])
+    if end_bracket > start and end_bracket <= end_brace:
+        br = cleaned[start : end_bracket + 1]
+        if br not in snippets:
+            snippets.append(br)
+
+    for snippet in snippets:
+        for candidate in (snippet, _repair_json_snippet(snippet)):
             try:
                 obj = json.loads(candidate)
                 if isinstance(obj, dict):
@@ -412,6 +476,15 @@ def parse_vlm_reply(
     ry = obj.get("y")
     rx2 = obj.get("x2")
     ry2 = obj.get("y2")
+
+    if isinstance(rx, (list, tuple)) and len(rx) >= 2:
+        if ry is None:
+            ry = rx[1]
+        rx = rx[0]
+    if isinstance(rx2, (list, tuple)) and len(rx2) >= 2:
+        if ry2 is None:
+            ry2 = rx2[1]
+        rx2 = rx2[0]
 
     # Compatibility with GUI-Owl / Qwen-VL coordinate aliases
     coord = obj.get("coordinate") or obj.get("point") or obj.get("start_point")
