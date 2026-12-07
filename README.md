@@ -1,6 +1,24 @@
-# zjcs-auto
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/branding/zjcs-auto-logo-dark.png" />
+    <source media="(prefers-color-scheme: light)" srcset="assets/branding/zjcs-auto-logo.png" />
+    <img src="assets/branding/zjcs-auto-logo.png" alt="ZJCS Auto 标志" width="132" />
+  </picture>
+</p>
 
-macOS (Apple Silicon) 原生运行的《杖剑传说》**零 LLM Token** 世界探索、星海巡游清图与日常养成自动化项目。
+<p align="center"><a href="./README.en.md">English</a> | <strong>中文</strong></p>
+
+<h1 align="center">ZJCS Auto (<code>zjcs-auto</code>)</h1>
+
+<p align="center"><strong>macOS (Apple Silicon) 原生运行的《杖剑传说》零 LLM Token 世界探索、星海巡游清图与日常养成自动化引擎。</strong></p>
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/branding/zjcs-auto-overview-dark.png" />
+    <source media="(prefers-color-scheme: light)" srcset="assets/branding/zjcs-auto-overview.png" />
+    <img src="assets/branding/zjcs-auto-overview.png" alt="ZJCS Auto 零 Token 世界探索与自动化架构总览" width="100%" />
+  </picture>
+</p>
 
 ## 核心亮点（相对纯日常助手的增量能力）
 
