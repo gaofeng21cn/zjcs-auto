@@ -50,6 +50,18 @@ STRICT_FORBIDDEN_SPEND_KEYWORDS = (
     "首充",
     "月卡",
 )
+RMB_FORBIDDEN_KEYWORDS = (
+    "充值",
+    "去充值",
+    "前往充值",
+    "首充",
+    "月卡",
+    "礼包",
+    "命运果实",
+    "商城",
+    "微信",
+    "支付宝",
+)
 FOX_PUZZLE_ITEM_KEYWORDS = ("圣金甲虫", "黄金甲虫", "金甲虫", "甲虫")
 FOX_PUZZLE_ACTION_KEYWORDS = (
     "自动解谜",
@@ -303,23 +315,22 @@ def _has_spend_risk(joined: str) -> bool:
 
 
 def _is_safe_fox_puzzle_solve(joined: str) -> bool:
-    """Allow puzzle auto-solve / answer purchase ONLY via owned 甲虫 / 圣金甲虫 items, never diamonds/RMB/Fate Fruit."""
-    if any(kw in joined for kw in STRICT_FORBIDDEN_SPEND_KEYWORDS):
+    """Allow fox-puzzle auto-solve & buying 甲虫 with daily in-game currency (晨星/星钻/金币); strictly forbid RMB."""
+    if any(kw in joined for kw in RMB_FORBIDDEN_KEYWORDS):
         return False
     if re.search(r"[¥￥]\s*\d+", joined):
         return False
     if any(
         bad in joined
         for bad in (
-            "不足",
+            "星钻不足",
+            "晨星不足",
+            "钻石不足",
+            "金币不足",
+            "余额不足",
             "去获取",
             "前往获取",
             "获取途径",
-            "去充值",
-            "购买圣金甲虫",
-            "购买黄金甲虫",
-            "购买金甲虫",
-            "购买甲虫",
         )
     ):
         return False
@@ -470,7 +481,7 @@ def _detect_story_action(
                 lbl = c[2]
                 if (
                     any(k in lbl for k in FOX_PUZZLE_ACTION_KEYWORDS + FOX_PUZZLE_ITEM_KEYWORDS + ("自动", "跳过", "破解", "答案"))
-                    and not any(bad in lbl for bad in STRICT_FORBIDDEN_SPEND_KEYWORDS)
+                    and not any(bad in lbl for bad in RMB_FORBIDDEN_KEYWORDS)
                 ):
                     return (0, c[3])
                 if any(neg in lbl for neg in ("重置", "算了", "再想想", "离开", "不用")):
@@ -1412,7 +1423,7 @@ def run_world_explorer(
                 time.sleep(3.2)
             continue
 
-        # 4d. Fox-puzzle auto-solve via owned 圣金甲虫 / 黄金甲虫 (strictly 0-diamond)
+        # 4d. Fox-puzzle auto-solve via owned/in-game-purchased 圣金甲虫 / 黄金甲虫 (strictly 0-RMB)
         if _is_safe_fox_puzzle_solve(joined):
             solve_btn = next(
                 (
