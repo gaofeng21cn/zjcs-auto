@@ -10,6 +10,10 @@ downloads/
 logs/
 scratch/
 *.png
+!assets/
+!assets/branding/
+!assets/branding/*.png
+!assets/branding/*.webp
 *.jpg
 *.apk
 *.zip

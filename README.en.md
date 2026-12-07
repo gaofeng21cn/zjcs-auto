@@ -1,8 +1,8 @@
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="assets/branding/zjcs-auto-logo-dark.png" />
-    <source media="(prefers-color-scheme: light)" srcset="assets/branding/zjcs-auto-logo.png" />
-    <img src="assets/branding/zjcs-auto-logo.png" alt="ZJCS Auto logo" width="132" />
+    <source media="(prefers-color-scheme: dark)" srcset="assets/branding/zjcs-auto-logo-dark.webp" />
+    <source media="(prefers-color-scheme: light)" srcset="assets/branding/zjcs-auto-logo.webp" />
+    <img src="assets/branding/zjcs-auto-logo.webp" alt="ZJCS Auto logo" width="132" decoding="async" />
   </picture>
 </p>
 
@@ -14,9 +14,9 @@
 
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="assets/branding/zjcs-auto-overview-dark.png" />
-    <source media="(prefers-color-scheme: light)" srcset="assets/branding/zjcs-auto-overview.png" />
-    <img src="assets/branding/zjcs-auto-overview.png" alt="ZJCS Auto zero-Token exploration architecture" width="100%" />
+    <source media="(prefers-color-scheme: dark)" srcset="assets/branding/zjcs-auto-overview-dark.webp" />
+    <source media="(prefers-color-scheme: light)" srcset="assets/branding/zjcs-auto-overview.webp" />
+    <img src="assets/branding/zjcs-auto-overview.webp" alt="ZJCS Auto zero-Token exploration architecture" width="100%" decoding="async" loading="lazy" />
   </picture>
 </p>
 
