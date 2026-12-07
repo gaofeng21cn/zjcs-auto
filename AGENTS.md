@@ -7,11 +7,11 @@ macOS 原生《杖剑传说》零 Token 自动化项目（底座：`long098sdo/M
 - 统一入口：`uv run python zjcs_cli.py`
 
 ## 常用成熟命令
-- 技术路线：零 Token 规则快路径为主 + 局域网 8B 手机 GUI VLM（`--local-vlm-rescue`）仅 4 类卡点按需脱困，服务不可达自动 fail-open。
-- 零 Token 一键推图（日常 + 养成 + 探索）：`uv run python zjcs_cli.py --campaign`（推荐长跑续推 `--campaign-skip-daily --campaign-waves 2`，可选 `--local-vlm-rescue` 兜底脱困）
-- 零钻免费战力养成：`uv run python zjcs_cli.py --auto-upgrade`（装备均衡/技能/幻兽/免费馈赠）
-- 零消耗日常（`Bed` 领经验/免费加速、`Cart`、日常）：`uv run python zjcs_cli.py --preset safe-daily --continue-on-error --timeout 180`
-- 星海巡游 / 单波世界 / 状态：`--star-cruise`、`--world`、`--read-stats --go-home`、`--status`
+- 技术路线：零 Token 规则快路径 + 局域网 8B VLM（`--local-vlm-rescue`）仅 4 类卡点按需脱困，不可达自动 fail-open。
+- 一键推图（日常+抽卡+备战+养成+探索，自动启停 AVD）：`uv run python zjcs_cli.py --campaign`（续推 `--campaign-skip-daily --campaign-waves 2 --local-vlm-rescue`，保活 `--keep-avd`）
+- 零钻抽卡与养成：`--auto-draw`（扭蛋/祈愿/结缘+馈赠）、`--auto-upgrade`（装/宝石/技/宠/遗物/幻装/馈赠）
+- 零消耗日常：`uv run python zjcs_cli.py --preset safe-daily --continue-on-error --timeout 180`
+- AVD 与单步工具：`--start-avd`、`--stop-avd`、`--keep-avd`、`--star-cruise`、`--world`、`--read-stats --go-home`、`--status`
 
 ## 安全红线与上下文纪律
 - 永久禁止真钱/RMB 充值；消耗类任务默认拦截，需 `--allow-spend` 且仅限白名单零钻动作。

@@ -5,6 +5,11 @@
     "short_side": 720,
     "avatar_name": ""
   },
+  "avd": {
+    "auto_start": true,
+    "auto_stop_after_batch": true,
+    "shutdown_timeout_sec": 30
+  },
   "vlm_rescue": {
     "base_url": "http://192.168.1.191:8095/v1",
     "model": "GUI-Owl-1.5-8B-Instruct",

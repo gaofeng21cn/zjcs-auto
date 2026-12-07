@@ -93,9 +93,11 @@ class UpgradeStats:
     actions: dict[str, int] = field(
         default_factory=lambda: {
             "equipment": 0,
+            "gems": 0,
             "skills": 0,
             "pets": 0,
             "relics": 0,
+            "costumes": 0,
             "gifts": 0,
         }
     )
@@ -147,6 +149,35 @@ def _find_blue_up_badges(
             badges.append((int(centroids[i][0]) + rx1, int(centroids[i][1]) + ry1))
     badges.sort(key=lambda pt: (pt[1], pt[0]))
     return badges
+
+
+def _find_red_dot_badges(
+    frame: np.ndarray | None,
+    x1: int = 0,
+    y1: int = 0,
+    x2: int = 720,
+    y2: int = 1280,
+) -> list[tuple[int, int]]:
+    """Locate circular red notification dot centers inside [x1, y1, x2, y2]."""
+    if frame is None:
+        return []
+    rx1, ry1 = max(0, x1), max(0, y1)
+    rx2, ry2 = min(720, x2), min(1280, y2)
+    roi = frame[ry1:ry2, rx1:rx2]
+    if roi.size == 0:
+        return []
+    hsv = cv2.cvtColor(roi, cv2.COLOR_BGR2HSV)
+    mask = (((hsv[:, :, 0] <= 10) | (hsv[:, :, 0] >= 170)) & (hsv[:, :, 1] >= 150) & (hsv[:, :, 2] >= 150)).astype(np.uint8)
+    cnt, _, stats, centroids = cv2.connectedComponentsWithStats(mask)
+    dots: list[tuple[int, int]] = []
+    for i in range(1, cnt):
+        area = int(stats[i, cv2.CC_STAT_AREA])
+        bw = int(stats[i, cv2.CC_STAT_WIDTH])
+        bh = int(stats[i, cv2.CC_STAT_HEIGHT])
+        if 36 <= area <= 360 and 6 <= bw <= 28 and 6 <= bh <= 28:
+            dots.append((int(centroids[i][0]) + rx1, int(centroids[i][1]) + ry1))
+    dots.sort(key=lambda pt: (pt[1], pt[0]))
+    return dots
 
 
 def _has_blue_up_badge(frame: np.ndarray | None, x1: int, y1: int, x2: int, y2: int, min_pixels: int = 24) -> bool:
@@ -246,6 +277,8 @@ def go_true_home(sess: "MaaSession", timeout_sec: float = 16.0) -> bool:
         "图鉴",
         "职业",
         "默认方案",
+        "技能进阶",
+        "进阶消耗材料",
         "宾果抽抽乐",
     )
     for _ in range(14):
@@ -473,6 +506,7 @@ def _upgrade_skills(sess: "MaaSession", stats: UpgradeStats) -> None:
                 stagnant += 1
                 if stagnant >= 2:
                     break
+        _ascend_red_dot_skills(sess, stats, sub_name)
 
     # Claim free 技能馈赠 across 等级 & 品质 tabs
     _tap(sess, 555, 1226)
@@ -484,6 +518,94 @@ def _upgrade_skills(sess: "MaaSession", stats: UpgradeStats) -> None:
         time.sleep(0.9)
         _claim_all_free_gifts(sess, stats, "skill_gift_quality")
     print(f"[AutoUpgrade:skills] Actions={stats.actions['skills']}", flush=True)
+
+
+def _ascend_red_dot_skills(sess: "MaaSession", stats: UpgradeStats, sub_name: str) -> None:
+    """Safely open red-dot skill cards and ascend/star-up using owned fragments only."""
+    swipes_left = 3
+    visited: list[tuple[int, int]] = []
+    for _ in range(28):
+        frame, items, joined = _snap(sess)
+        if _dismiss_spend_guard(sess, items, joined, stats, f"skills_{sub_name}_list"):
+            break
+        if "默认方案" not in joined and "战技" not in joined:
+            break
+        dots = _find_red_dot_badges(frame, 40, 820, 700, 1140)
+        cand = next(
+            ((bx, by) for bx, by in dots if not any(abs(bx - vx) < 42 and abs(by - vy) < 42 for vx, vy in visited)),
+            None,
+        )
+        if cand is None:
+            if swipes_left <= 0:
+                break
+            sess.controller.post_swipe(360, 1060, 360, 850, 350).wait()
+            time.sleep(0.85)
+            swipes_left -= 1
+            visited.clear()
+            continue
+
+        visited.append(cand)
+        _tap(sess, max(60, cand[0] - 45), min(1110, cand[1] + 40))
+        time.sleep(1.0)
+        _, c_items, c_joined = _snap(sess)
+        if _dismiss_spend_guard(sess, c_items, c_joined, stats, f"skills_{sub_name}_card"):
+            continue
+        train_btn = next(((x + w // 2, y + h // 2) for t, (x, y, w, h) in c_items if t == "培养" and 850 <= y <= 980), None)
+        if not train_btn:
+            if "培养" not in c_joined:
+                _tap(sess, 360, 160)
+                time.sleep(0.6)
+            continue
+
+        _tap(sess, *train_btn)
+        time.sleep(1.1)
+        for _ in range(6):
+            tf, t_items, t_j = _snap(sess)
+            if _dismiss_spend_guard(sess, t_items, t_j, stats, f"skills_{sub_name}_ascend"):
+                break
+            if "技能进阶" not in t_j or "自动补足" in t_j or "不足" in t_j:
+                break
+            ratio = None
+            for t, (_, y, _, _) in t_items:
+                if 950 <= y <= 1045:
+                    m = re.search(r"(\d+)\s*/\s*(\d+)", t.replace(" ", ""))
+                    if m:
+                        ratio = (int(m.group(1)), int(m.group(2)))
+                        break
+            has_btn_badge = bool(_find_red_dot_badges(tf, 430, 1020, 540, 1125)) or _has_blue_up_badge(
+                tf, 430, 1020, 540, 1125, min_pixels=18
+            )
+            asc_btn = next(
+                (
+                    (x + w // 2, y + h // 2)
+                    for t, (x, y, w, h) in t_items
+                    if t in ("进阶", "升星", "突破", "激活", "合成") and 1015 <= y <= 1135
+                ),
+                None,
+            )
+            if ratio is not None and ratio[0] >= ratio[1] > 0 and has_btn_badge and asc_btn:
+                _tap(sess, *asc_btn)
+                time.sleep(0.95)
+                _, af_items, af_j = _snap(sess)
+                if _dismiss_spend_guard(sess, af_items, af_j, stats, f"skills_{sub_name}_ascend_after"):
+                    break
+                _dismiss_reward_popups(sess)
+                stats.actions["skills"] += 1
+                print(f"[AutoUpgrade:skills] {sub_name} 进阶 +1 ({ratio[0]}/{ratio[1]})", flush=True)
+            else:
+                break
+
+        # Return cleanly back to skill list tab
+        for _ in range(4):
+            rf, _, rj = _snap(sess)
+            if "默认方案" in rj or ("战技" in rj and "秘法" in rj and "技能进阶" not in rj):
+                break
+            if not _click_leave(sess, rf):
+                if "技能进阶" in rj:
+                    _tap(sess, 76, 1218)
+                else:
+                    _tap(sess, 360, 160)
+            time.sleep(0.9)
 
 
 def _ensure_pet_auto_fill_unchecked(sess: "MaaSession", frame: np.ndarray | None, items: list[tuple[str, tuple[int, int, int, int]]]) -> None:
@@ -611,6 +733,77 @@ def _upgrade_pets(sess: "MaaSession", stats: UpgradeStats) -> None:
     print(f"[AutoUpgrade:pets] Ability activations={stats.actions['pets']}", flush=True)
 
 
+def _upgrade_gems(sess: "MaaSession", stats: UpgradeStats) -> None:
+    """Inspect all 5 equipment gem slots and apply only zero-diamond upgrades/inlays."""
+    if not _enter_character_panel(sess):
+        stats.notes.append("gems:enter_char_failed")
+        return
+    _tap(sess, 98, 445)
+    time.sleep(1.3)
+    _, items, _ = _snap(sess)
+    train_btn = next(((x + w // 2, y + h // 2) for t, (x, y, w, h) in items if "培养" in t), (492, 976))
+    _tap(sess, *train_btn)
+    time.sleep(1.3)
+    # Click '镶嵌' tab (362, 1212); never click '洗炼' (498, 1212)
+    _tap(sess, 362, 1212)
+    time.sleep(1.2)
+    frame, items, joined = _snap(sess)
+    if "宝石镶嵌" not in joined and "镶嵌" not in joined:
+        stats.notes.append("gems:page_not_opened")
+        return
+
+    gem_top_slots = [(112, 160), (235, 160), (358, 160), (482, 160), (606, 160)]
+    for idx, (sx, sy) in enumerate(gem_top_slots):
+        if idx > 0:
+            _tap(sess, sx, sy)
+            time.sleep(0.7)
+        for _ in range(4):
+            frame, items, joined = _snap(sess)
+            if _dismiss_spend_guard(sess, items, joined, stats, f"gems_slot{idx}"):
+                break
+            slot_badges = _find_blue_up_badges(frame, 40, 490, 560, 880)
+            inv_badges = _find_blue_up_badges(frame, 40, 920, 690, 1140)
+            empty_slot = next(
+                ((x + w // 2, y + h // 2) for t, (x, y, w, h) in items if t in ("可镶嵌", "未镶嵌", "点击镶嵌") and 490 <= y <= 880),
+                None,
+            )
+            if not slot_badges and not inv_badges and not empty_slot:
+                break
+            target_pt = (
+                (inv_badges[0][0] - 20, inv_badges[0][1] + 20)
+                if inv_badges
+                else (empty_slot or (slot_badges[0][0] - 20, slot_badges[0][1] + 15))
+            )
+            _tap(sess, *target_pt)
+            time.sleep(0.9)
+            _, p_items, p_joined = _snap(sess)
+            if _dismiss_spend_guard(sess, p_items, p_joined, stats, f"gems_slot{idx}_modal"):
+                break
+            act_btn = next(
+                (
+                    (x + w // 2, y + h // 2)
+                    for t, (x, y, w, h) in p_items
+                    if t in ("镶嵌", "替换", "升级", "合成", "一键镶嵌") and 400 <= y <= 1130
+                ),
+                None,
+            )
+            if act_btn:
+                _tap(sess, *act_btn)
+                time.sleep(0.85)
+                _, after_items, after_joined = _snap(sess)
+                if _dismiss_spend_guard(sess, after_items, after_joined, stats, f"gems_slot{idx}_after"):
+                    break
+                _dismiss_reward_popups(sess)
+                stats.actions["gems"] += 1
+            else:
+                # Close modal safely without touching '卸下'
+                _tap(sess, 360, 180)
+                time.sleep(0.6)
+                break
+    stats.notes.append("gems:checked_5_slots")
+    print(f"[AutoUpgrade:gems] Actions={stats.actions['gems']}", flush=True)
+
+
 def _upgrade_relics(sess: "MaaSession", stats: UpgradeStats) -> None:
     if not go_true_home(sess):
         stats.notes.append("relics:home_failed")
@@ -628,12 +821,114 @@ def _upgrade_relics(sess: "MaaSession", stats: UpgradeStats) -> None:
     time.sleep(1.2)
     _tap(sess, 360, 638)
     time.sleep(1.3)
+    _, _, outer_j = _snap(sess)
+    if "古遗物图鉴" not in outer_j and "森罗遗珍" not in outer_j:
+        stats.notes.append("relics:outer_not_opened")
+        return
+
+    # Enter first nation card (森之国) to expose nation bottom tabs
+    _tap(sess, 318, 278)
+    time.sleep(1.2)
+    nation_tabs = [
+        ("森之国", (230, 1216)),
+        ("山之国", (380, 1216)),
+        ("泽之国", (526, 1216)),
+        ("龙之国", (670, 1216)),
+    ]
+    checked = 0
+    for n_name, tab_xy in nation_tabs:
+        _tap(sess, *tab_xy)
+        time.sleep(0.95)
+        frame, items, joined = _snap(sess)
+        if _dismiss_spend_guard(sess, items, joined, stats, f"relics_{n_name}"):
+            break
+        checked += 1
+        badges = _find_blue_up_badges(frame, 20, 220, 700, 1140) + _find_red_dot_badges(frame, 20, 220, 700, 1140)
+        visited: list[tuple[int, int]] = []
+        for bx, by in badges[:6]:
+            if any(abs(bx - vx) < 40 and abs(by - vy) < 40 for vx, vy in visited):
+                continue
+            visited.append((bx, by))
+            _tap(sess, max(60, bx - 40), min(1100, by + 40))
+            time.sleep(1.0)
+            _, r_items, r_joined = _snap(sess)
+            if _dismiss_spend_guard(sess, r_items, r_joined, stats, f"relics_{n_name}_item"):
+                continue
+            act_btn = next(
+                (
+                    (x + w // 2, y + h // 2)
+                    for t, (x, y, w, h) in r_items
+                    if t in ("激活", "升星", "升级", "觉醒", "一键升级", "一键激活", "领取") and 350 <= y <= 1130
+                ),
+                None,
+            )
+            if act_btn:
+                _tap(sess, *act_btn)
+                time.sleep(0.9)
+                _, a_items, a_joined = _snap(sess)
+                if not _dismiss_spend_guard(sess, a_items, a_joined, stats, f"relics_{n_name}_after"):
+                    _dismiss_reward_popups(sess)
+                    stats.actions["relics"] += 1
+            _tap(sess, 360, 140)
+            time.sleep(0.7)
+    note = f"relics:checked_{checked}_nations"
+    stats.notes.append(note)
+    print(f"[AutoUpgrade:relics] Actions={stats.actions['relics']} ({note})", flush=True)
+
+
+def _upgrade_costumes(sess: "MaaSession", stats: UpgradeStats) -> None:
+    """Upgrade free 潮流等级 or free unlocked wardrobe attributes without touching paid cosmetics."""
+    if not _enter_character_panel(sess):
+        stats.notes.append("costumes:enter_char_failed")
+        return
+    # Top-right wardrobe button (655, 138)
+    _tap(sess, 655, 138)
+    time.sleep(1.4)
     frame, items, joined = _snap(sess)
-    if any(t in ("一键升级", "一键激活", "升级") for t, _ in items) and "古遗物图鉴" not in joined:
-        stats.notes.append("relics:found_interactive_buttons")
-    else:
-        stats.notes.append("relics:read_only_gallery")
-    print(f"[AutoUpgrade:relics] Checked gallery ({stats.notes[-1]})", flush=True)
+    if "潮流等级" not in joined and "幻装" not in joined:
+        stats.notes.append("costumes:page_not_opened")
+        return
+
+    trend_ratio = None
+    for t, (_, y, _, _) in items:
+        if 590 <= y <= 665:
+            m = re.search(r"(\d{1,5})\s*/\s*(\d{1,5})", t.replace(" ", ""))
+            if m:
+                trend_ratio = (int(m.group(1)), int(m.group(2)))
+                break
+
+    if trend_ratio and trend_ratio[0] >= trend_ratio[1] > 0:
+        up_btn = next(((x + w // 2, y + h // 2) for t, (x, y, w, h) in items if t == "升级" and 580 <= y <= 680), (560, 636))
+        _tap(sess, *up_btn)
+        time.sleep(1.0)
+        _, a_items, a_joined = _snap(sess)
+        if not _dismiss_spend_guard(sess, a_items, a_joined, stats, "costumes_trend"):
+            _dismiss_reward_popups(sess)
+            stats.actions["costumes"] += 1
+
+    # Check owned cosmetics list for free activation/upgrade badges (never tick '全部' or tap '幻彩/装潢/形象重塑')
+    frame, items, joined = _snap(sess)
+    badges = _find_blue_up_badges(frame, 20, 780, 700, 1140) + _find_red_dot_badges(frame, 20, 780, 700, 1140)
+    for bx, by in badges[:4]:
+        _tap(sess, max(60, bx - 25), min(1120, by + 25))
+        time.sleep(0.85)
+        _, c_items, c_joined = _snap(sess)
+        if _dismiss_spend_guard(sess, c_items, c_joined, stats, "costumes_item"):
+            break
+        act_btn = next(
+            ((x + w // 2, y + h // 2) for t, (x, y, w, h) in c_items if t in ("激活", "升级", "领取") and 580 <= y <= 1120),
+            None,
+        )
+        if act_btn:
+            _tap(sess, *act_btn)
+            time.sleep(0.85)
+            _, a_items, a_joined = _snap(sess)
+            if not _dismiss_spend_guard(sess, a_items, a_joined, stats, "costumes_item_after"):
+                _dismiss_reward_popups(sess)
+                stats.actions["costumes"] += 1
+
+    stats.notes.append(f"costumes:trend={trend_ratio}")
+    print(f"[AutoUpgrade:costumes] Actions={stats.actions['costumes']} (trend={trend_ratio})", flush=True)
 
 
 def _claim_overview_gifts(sess: "MaaSession", stats: UpgradeStats) -> None:
@@ -655,10 +950,10 @@ def run_auto_upgrade(
     sess: "MaaSession",
     targets: list[str] | None = None,
 ) -> UpgradeStats:
-    """Run zero-diamond auto-upgrades across equipment, skills, pets, relics, and free gifts."""
+    """Run zero-diamond auto-upgrades across equipment, gems, skills, pets, relics, costumes, and gifts."""
     from zjcs_cli import read_game_stats
 
-    all_targets = ["equipment", "skills", "pets", "relics", "gifts"]
+    all_targets = ["equipment", "gems", "skills", "pets", "relics", "costumes", "gifts"]
     selected = [t.strip().lower() for t in (targets or all_targets) if t.strip()]
     if "all" in selected:
         selected = all_targets
@@ -671,9 +966,11 @@ def run_auto_upgrade(
 
     handlers = {
         "equipment": _upgrade_equipment,
+        "gems": _upgrade_gems,
         "skills": _upgrade_skills,
         "pets": _upgrade_pets,
         "relics": _upgrade_relics,
+        "costumes": _upgrade_costumes,
         "gifts": _claim_overview_gifts,
     }
     for name in selected:
