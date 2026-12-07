@@ -267,12 +267,18 @@ def _extract_json_dict(raw: str) -> dict[str, Any] | None:
     start = cleaned.find("{")
     end = cleaned.rfind("}")
     if start != -1 and end > start:
-        try:
-            obj = json.loads(cleaned[start : end + 1])
-            if isinstance(obj, dict):
-                return obj
-        except Exception:
-            pass
+        snippet = cleaned[start : end + 1]
+        for candidate in (
+            snippet,
+            # Repair occasional missing opening quote on JSON key, e.g. `, y":450`
+            re.sub(r'([,{]\s*)([A-Za-z_][A-Za-z0-9_]*)"\s*:', r'\1"\2":', snippet),
+        ):
+            try:
+                obj = json.loads(candidate)
+                if isinstance(obj, dict):
+                    return obj
+            except Exception:
+                pass
     return None
 
 
@@ -488,7 +494,7 @@ def validate_rescue_decision(
         if modal_spend_ctx and 120 <= ty <= 1150:
             return _make_safe_dismiss("center_modal_spend_context")
 
-    # 3. Walk-mode top currency bar / bottom navigation bar guard
+    # 3. Walk-mode top currency bar / bottom navigation bar / minimap guard
     if trigger in WALK_TRIGGERS:
         if ty < 115:
             fb = RescueDecision(
@@ -498,6 +504,14 @@ def validate_rescue_decision(
                 raw_reply=decision.raw_reply,
             )
             return fb, True, "walk_top_currency_bar"
+        if tx >= 550 and ty <= 275:
+            fb = RescueDecision(
+                action="none",
+                reason="安全门禁拦截(walk_top_right_minimap)",
+                latency_ms=decision.latency_ms,
+                raw_reply=decision.raw_reply,
+            )
+            return fb, True, "walk_top_right_minimap"
         near_back_btn = math.hypot(tx - 79, ty - 1218) <= 55.0
         if ty > 1160 and not near_back_btn:
             fb = RescueDecision(

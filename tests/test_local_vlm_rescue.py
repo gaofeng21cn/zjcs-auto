@@ -48,6 +48,13 @@ class TestLocalVlmRescue(unittest.TestCase):
         self.assertIsNone(parse_vlm_reply("not json at all"))
         self.assertIsNone(parse_vlm_reply('{"action":"tap","reason":"missing xy"}'))
 
+    def test_parse_repairs_missing_opening_quote_on_key(self) -> None:
+        raw = '{"reason":"点草地绕行","action":"tap","x":650, y":450}'
+        dec = parse_vlm_reply(raw, coord_mode="norm1000", width=720, height=1280)
+        self.assertIsNotNone(dec)
+        assert dec is not None
+        self.assertEqual((dec.action, dec.x, dec.y), ("tap", 468, 576))
+
     def test_validate_blocks_rmb_and_diamond_spend(self) -> None:
         ocr = [
             ("超值礼包 ¥30", (200, 400, 320, 60)),
@@ -139,6 +146,16 @@ class TestLocalVlmRescue(unittest.TestCase):
             trigger="coords_none",
         )
         self.assertFalse(blocked_back)
+
+        _, blocked_mini, reason_mini = validate_rescue_decision(
+            RescueDecision(action="tap", x=578, y=271, reason="点右上"),
+            ocr_items=[],
+            full_joined="",
+            center_joined="",
+            trigger="coords_none",
+        )
+        self.assertTrue(blocked_mini)
+        self.assertEqual(reason_mini, "walk_top_right_minimap")
 
     def test_health_and_request_fail_open_when_unreachable(self) -> None:
         cfg = VlmRescueConfig(enabled=True, base_url="http://127.0.0.1:59999/v1", timeout_sec=0.5)

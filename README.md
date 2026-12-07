@@ -14,6 +14,7 @@ macOS (Apple Silicon) 原生运行的《杖剑传说》**零 LLM Token** 世界�
 - **零钻非破坏养成（[auto_upgrade.py](auto_upgrade.py)）**：纯金币商店与护橙装养成，内置星钻与 RMB 礼包严密拦截。
 - **一键终端自驱长跑（`--campaign`）**：单条命令自动衔接日常经验（床铺+免费加速）与多波世界探索，遇战力墙/解锁墙/真实低体力或连续停滞自动收口。
 - **macOS Apple Silicon 原生兼容**：配套 `720×1280` AVD 启动脚本（[start_avd.sh](start_avd.sh)）及对上游 [MaaZjcs](https://github.com/long098sdo/MaaZjcs) 的跨平台 `fcntl` 文件锁与 `600/1200` 新版体力上限补丁。
+- **可选本地/局域网 VLM 按需脱困（[local_vlm_rescue.py](local_vlm_rescue.py)）**：确立「零 Token 规则快路径为主 + 手机 GUI 专用 8B VLM 按需脱困」混合双层架构；仅在 4 类卡点按需调用局域网 OpenAI 兼容服务（如 `GUI-Owl-1.5-8B-Instruct`），内置确定性消费/防误点安全门禁，服务不可达时自动 fail-open 退回纯脚本。
 
 ## 准备依赖与上游图像/模型资源
 
@@ -50,6 +51,8 @@ uv run python zjcs_cli.py --world --world-steps 90 --world-minutes 8
 # 4b. 【推荐】零 Token 一键终端自驱长跑（自动先跑零消耗日常拿床铺经验，再连续多轮推图直到真正卡点）
 uv run python zjcs_cli.py --campaign
 uv run python zjcs_cli.py --campaign --campaign-skip-daily --campaign-waves 4
+# 可选：启用局域网 8B 手机 GUI VLM 按需脱困（服务离线时自动退回纯脚本）
+uv run python zjcs_cli.py --campaign --campaign-skip-daily --campaign-waves 4 --local-vlm-rescue
 
 # 5. 零消耗安全日常（不花钻、不抽卡、不分解）
 uv run python zjcs_cli.py --preset safe-daily --continue-on-error --timeout 180
