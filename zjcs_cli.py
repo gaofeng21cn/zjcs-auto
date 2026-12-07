@@ -582,6 +582,7 @@ def _run_single_world_wave(
     min_stamina: int,
     max_defeats: int,
     max_no_progress: int,
+    vlm_cfg: Any = None,
 ) -> tuple[Any, dict[str, Any], dict[str, Any]]:
     """Run one zero-token world exploration wave and log telemetry to runs.jsonl."""
     from world_explorer import run_world_explorer
@@ -597,6 +598,7 @@ def _run_single_world_wave(
             max_defeats=max_defeats,
             max_no_progress=max_no_progress,
             initial_stamina=before_w.get("stamina_val"),
+            vlm_cfg=vlm_cfg,
         )
         after_w = read_game_stats(sess, go_home_first=False)
     elapsed_w = max(time.monotonic() - t_w, 0.1)
@@ -605,7 +607,8 @@ def _run_single_world_wave(
         f"\n[WorldSummary] reason={wstats.stop_reason} | elapsed={elapsed_w:.1f}s ({spm} steps/min) | "
         f"steps={wstats.steps} moves={wstats.moves} maps_completed={wstats.maps_completed} "
         f"combats={wstats.combats_entered} wins={wstats.wins} defeats={wstats.defeats} "
-        f"dialogues={wstats.dialogues} popups={wstats.popups_dismissed} spend_guards={wstats.spend_guards_triggered}",
+        f"dialogues={wstats.dialogues} popups={wstats.popups_dismissed} spend_guards={wstats.spend_guards_triggered} "
+        f"vlm_rescue={wstats.vlm_rescue_calls}/{wstats.vlm_rescue_executed}/{wstats.vlm_rescue_blocked}",
         flush=True,
     )
     print(
@@ -631,6 +634,9 @@ def _run_single_world_wave(
             "dialogues": wstats.dialogues,
             "popups": wstats.popups_dismissed,
             "spend_guards": wstats.spend_guards_triggered,
+            "vlm_rescue_calls": wstats.vlm_rescue_calls,
+            "vlm_rescue_executed": wstats.vlm_rescue_executed,
+            "vlm_rescue_blocked": wstats.vlm_rescue_blocked,
             "start_progress": wstats.start_progress,
             "end_progress": wstats.end_progress,
             "coords_visited_count": len(wstats.coords_visited),
@@ -696,6 +702,10 @@ def main() -> int:
     parser.add_argument("--min-stamina", type=int, default=None, help="Minimum stamina floor before stopping (default: 50, or 20 in --campaign)")
     parser.add_argument("--max-defeats", type=int, default=None, help="Stop after N consecutive combat defeats (default: 3)")
     parser.add_argument("--max-no-progress", type=int, default=None, help="Stop after N consecutive stagnant steps (default: 18, or 45 in --campaign)")
+    parser.add_argument("--local-vlm-rescue", action="store_true", help="Enable local/LAN VLM rescue on stuck/unknown-popup branches")
+    parser.add_argument("--local-vlm-url", default=None, help="Override local VLM OpenAI-compatible base URL")
+    parser.add_argument("--local-vlm-model", default=None, help="Override local VLM model name")
+    parser.add_argument("--local-vlm-coord-mode", choices=["norm1000", "pixel", "auto"], default=None, help="Override VLM coordinate scaling mode")
     args = parser.parse_args()
 
     world_steps = args.world_steps if args.world_steps is not None else (300 if args.campaign else 80)
@@ -735,6 +745,15 @@ def main() -> int:
         _run_auto_upgrade(args.serial, targets=upgrade_targets)
         if not tasks and not run_world and not args.star_cruise:
             return 0
+
+    from local_vlm_rescue import load_vlm_rescue_config
+
+    vlm_cfg = load_vlm_rescue_config(
+        enabled=bool(args.local_vlm_rescue),
+        base_url=args.local_vlm_url,
+        model=args.local_vlm_model,
+        coord_mode=args.local_vlm_coord_mode,
+    )
 
     t_all = time.monotonic()
     if args.campaign:
@@ -784,6 +803,7 @@ def main() -> int:
                 min_stamina=min_stamina,
                 max_defeats=max_defeats,
                 max_no_progress=max_no_progress,
+                vlm_cfg=vlm_cfg,
             )
             waves_run += 1
             if not camp_before:
@@ -873,6 +893,7 @@ def main() -> int:
             min_stamina=min_stamina,
             max_defeats=max_defeats,
             max_no_progress=max_no_progress,
+            vlm_cfg=vlm_cfg,
         )
     return rc
 

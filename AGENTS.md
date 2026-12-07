@@ -7,7 +7,8 @@ macOS 原生《杖剑传说》零 Token 自动化项目（底座：`long098sdo/M
 - 统一入口：`uv run python zjcs_cli.py`
 
 ## 常用成熟命令
-- 零 Token 一键推图（日常 + 多波探索）：`uv run python zjcs_cli.py --campaign`（或 `--campaign-skip-daily --campaign-waves 4`）
+- 零 Token 一键推图（日常 + 养成 + 探索）：`uv run python zjcs_cli.py --campaign`（推荐长跑续推 `--campaign-skip-daily --campaign-waves 2`，可选 `--local-vlm-rescue` 兜底脱困）
+- 零钻免费战力养成：`uv run python zjcs_cli.py --auto-upgrade`（装备均衡/技能/幻兽/免费馈赠）
 - 零消耗日常（`Bed` 领经验/免费加速、`Cart`、日常）：`uv run python zjcs_cli.py --preset safe-daily --continue-on-error --timeout 180`
 - 星海巡游 / 单波世界 / 状态：`--star-cruise`、`--world`、`--read-stats --go-home`、`--status`
 

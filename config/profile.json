@@ -5,6 +5,14 @@
     "short_side": 720,
     "avatar_name": ""
   },
+  "vlm_rescue": {
+    "base_url": "http://192.168.1.191:8095/v1",
+    "model": "GUI-Owl-1.5-8B-Instruct",
+    "coord_mode": "norm1000",
+    "timeout_sec": 20.0,
+    "cooldown_sec": 10.0,
+    "max_calls_per_wave": 45
+  },
   "policy": {
     "forbid_real_money": true,
     "protect_orange_gear_by_default": true,

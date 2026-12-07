@@ -16,6 +16,21 @@ from typing import TYPE_CHECKING
 import cv2
 import numpy as np
 
+from local_vlm_rescue import (
+    FOX_PUZZLE_ACTION_KEYWORDS,
+    FOX_PUZZLE_ITEM_KEYWORDS,
+    FOX_PUZZLE_SCREEN_KEYWORDS,
+    RMB_FORBIDDEN_KEYWORDS,
+    SPEND_KEYWORDS,
+    STRICT_FORBIDDEN_SPEND_KEYWORDS,
+    VlmRescueConfig,
+    check_vlm_health,
+    has_spend_risk as _has_spend_risk,
+    is_safe_fox_puzzle_solve as _is_safe_fox_puzzle_solve,
+    request_vlm_rescue,
+    validate_rescue_decision,
+)
+
 if TYPE_CHECKING:
     from zjcs_cli import MaaSession
 
@@ -26,67 +41,6 @@ AVATAR_CENTER = (358, 660)
 
 # Safe clickable map playfield (strictly excludes top bars, minimap, right icons, quest/chat/nav)
 SAFE_MAP_RECT = (45, 135, 545, 895)  # x1, y1, x2, y2
-
-SPEND_KEYWORDS = (
-    "钻石",
-    "晨星",
-    "充值",
-    "购买",
-    "礼包",
-    "命运果实",
-    "商城",
-    "首充",
-    "月卡",
-)
-
-STRICT_FORBIDDEN_SPEND_KEYWORDS = (
-    "钻石",
-    "星钻",
-    "晨星",
-    "充值",
-    "礼包",
-    "命运果实",
-    "商城",
-    "首充",
-    "月卡",
-)
-RMB_FORBIDDEN_KEYWORDS = (
-    "充值",
-    "去充值",
-    "前往充值",
-    "首充",
-    "月卡",
-    "礼包",
-    "命运果实",
-    "商城",
-    "微信",
-    "支付宝",
-)
-FOX_PUZZLE_ITEM_KEYWORDS = ("圣金甲虫", "黄金甲虫", "金甲虫", "甲虫")
-FOX_PUZZLE_ACTION_KEYWORDS = (
-    "自动解谜",
-    "直接解谜",
-    "直接破解",
-    "破解谜题",
-    "跳过解谜",
-    "一键解谜",
-    "一键破解",
-    "自动完成",
-    "购买答案",
-    "查看答案",
-    "帮我解谜",
-)
-FOX_PUZZLE_SCREEN_KEYWORDS = (
-    "菲涅克",
-    "能量回路",
-    "炮台谜题",
-    "石碑解谜",
-    "谜题",
-    "解谜",
-    "狐狸石像",
-    "小狐狸",
-    "重置谜题",
-)
 
 MODAL_CONFIRM_WORDS = ("确定", "确认", "继续", "前往", "进入", "领取", "挑战", "开始战斗", "进入战斗")
 
@@ -106,6 +60,9 @@ class WorldStats:
     dialogues: int = 0
     popups_dismissed: int = 0
     spend_guards_triggered: int = 0
+    vlm_rescue_calls: int = 0
+    vlm_rescue_executed: int = 0
+    vlm_rescue_blocked: int = 0
     start_stamina: int | None = None
     end_stamina: int | None = None
     start_progress: tuple[int, int] | None = None
@@ -306,37 +263,6 @@ def _parse_coords(items: list[tuple[str, tuple[int, int, int, int]]]) -> tuple[s
                 name = (m.group(1) or "").strip().replace("—", "一")
                 return name, int(m.group(2)), int(m.group(3))
     return None
-
-
-def _has_spend_risk(joined: str) -> bool:
-    if any(kw in joined for kw in SPEND_KEYWORDS):
-        return True
-    return bool(re.search(r"[¥￥]\s*\d+", joined))
-
-
-def _is_safe_fox_puzzle_solve(joined: str) -> bool:
-    """Allow fox-puzzle auto-solve & buying 甲虫 with daily in-game currency (晨星/星钻/金币); strictly forbid RMB."""
-    if any(kw in joined for kw in RMB_FORBIDDEN_KEYWORDS):
-        return False
-    if re.search(r"[¥￥]\s*\d+", joined):
-        return False
-    if any(
-        bad in joined
-        for bad in (
-            "星钻不足",
-            "晨星不足",
-            "钻石不足",
-            "金币不足",
-            "余额不足",
-            "去获取",
-            "前往获取",
-            "获取途径",
-        )
-    ):
-        return False
-    return any(kw in joined for kw in FOX_PUZZLE_ITEM_KEYWORDS) or any(
-        kw in joined for kw in FOX_PUZZLE_ACTION_KEYWORDS
-    )
 
 
 _STORY_EXCLUDE_WORDS = (
@@ -545,19 +471,18 @@ def _inside_hud(x: int, y: int) -> bool:
 def _detect_offscreen_avatar_or_compass(frame: np.ndarray, avatar_visible: bool = True) -> tuple[int, int] | None:
     """Detect offscreen avatar indicator or yellow quest compass buoy along dark-map edges."""
     hsv = cv2.cvtColor(frame, cv2.COLOR_BGR2HSV)
-    # Bright daytime/toy maps have yellow scenery everywhere; skip edge indicator hijack only when avatar is visible.
-    if avatar_visible and float(hsv[200:850, 80:540, 2].mean()) >= 110.0:
+    # Bright daytime/toy maps have yellow scenery everywhere; always rely on Overview snap on bright frames.
+    if float(hsv[200:850, 80:540, 2].mean()) >= 110.0:
         return None
     yellow = cv2.inRange(hsv, (14, 120, 150), (36, 255, 255))
 
-    # Scan playfield edges + lower-right bubble slot (avoiding bottom-right re-center button (667, 1228))
+    # Scan playfield edges only (exclude bottom nav slot (450..610, 1170..1265) to avoid tapping shop/tab buttons)
     edge_zones = [
         (10, 210, 105, 920),    # left edge
         (520, 310, 595, 920),   # inner right edge
         (615, 675, 710, 930),   # outer right edge below Void Rift
         (95, 115, 515, 195),    # top edge
         (95, 845, 515, 935),    # bottom edge above quest tracker
-        (450, 1170, 610, 1265), # lower-right offscreen avatar bubble slot
     ]
     best = None
     best_score = -1.0
@@ -1096,6 +1021,35 @@ def _quest_crosshair_xy(items: list[tuple[str, tuple[int, int, int, int]]]) -> t
     return (286, 1018)
 
 
+def _build_coords_none_escape_detours(
+    loop_secs: set[int],
+    cycle_idx: int,
+) -> list[tuple[int, int, str]]:
+    """Build a 3-step escape detour opposite to the oscillating sector cluster."""
+    if loop_secs:
+        mx = sum(math.cos(math.radians(s * 30.0)) for s in loop_secs)
+        my = sum(math.sin(math.radians(s * 30.0)) for s in loop_secs)
+        mag = math.hypot(mx, my)
+        ex, ey = ((-mx / mag, -my / mag) if mag > 0.25 else (-1.0, 0.0))
+    else:
+        ex, ey = -1.0, 0.0
+    ox, oy = -ey, ex
+    opp_1 = (int(round(ex * 210)), int(round(ey * 210)), "Escape-Opp1")
+    orth = (
+        int(round((ex * 0.45 + ox * 0.85) * 210)),
+        int(round((ey * 0.45 + oy * 0.85) * 210)),
+        "Escape-Orth",
+    )
+    opp_2 = (int(round(ex * 220)), int(round(ey * 220)), "Escape-Opp2")
+    escape_patterns = [
+        [opp_1, orth, opp_2],
+        [(-210, 0, "Escape-W"), (-150, 150, "Escape-SW"), (0, 220, "Escape-S")],
+        [(-210, 0, "Escape-W"), (-150, -150, "Escape-NW"), (0, -220, "Escape-N")],
+        [(210, 0, "Escape-E"), (150, 150, "Escape-SE"), (0, 220, "Escape-S")],
+    ]
+    return list(escape_patterns[cycle_idx % len(escape_patterns)])
+
+
 def run_world_explorer(
     sess: "MaaSession",
     max_steps: int = 80,
@@ -1104,11 +1058,22 @@ def run_world_explorer(
     max_defeats: int = 3,
     max_no_progress: int = 18,
     initial_stamina: int | None = None,
+    vlm_cfg: VlmRescueConfig | None = None,
 ) -> WorldStats:
     """Run zero-token v2 world exploration loop with combat awareness and multi-map chaining."""
     from zjcs_cli import _is_on_home_screen
 
     stats = WorldStats()
+    vlm_active = bool(vlm_cfg and vlm_cfg.enabled)
+    last_vlm_at = 0.0
+    recent_vlm_actions: list[str] = []
+    if vlm_active and vlm_cfg is not None:
+        vlm_ok, vlm_msg = check_vlm_health(vlm_cfg)
+        if vlm_ok:
+            print(f"[VLM-Rescue] Enabled ({vlm_cfg.base_url} model={vlm_cfg.model} mode={vlm_cfg.coord_mode}): {vlm_msg}", flush=True)
+        else:
+            print(f"[VLM-Rescue] Health check failed ({vlm_msg}) -> fail-open to script-only mode", flush=True)
+            vlm_active = False
     t_start = time.monotonic()
     deadline = t_start + max_minutes * 60.0
     last_coords: tuple[str, int, int] | None = None
@@ -1140,6 +1105,10 @@ def run_world_explorer(
     tile_visits: dict[tuple[str, int, int], int] = {}
     detour_queue: list[tuple[int, int, str]] = []
     detour_cycle = 0
+    coords_none_streak = 0
+    coords_none_escape_cycle = 0
+    recent_none_sectors: list[int] = []
+    recent_none_frames: deque[np.ndarray] = deque(maxlen=4)
     last_sector_used: int | None = None
     last_map_name_seen: str | None = None
     poi_suppress_until: float = 0.0
@@ -1158,6 +1127,91 @@ def run_world_explorer(
         f"min_stamina={min_stamina}, max_defeats={max_defeats}, max_no_progress={max_no_progress}",
         flush=True,
     )
+
+    def _try_vlm_rescue(trigger: str) -> bool:
+        nonlocal last_vlm_at, last_tap_point, last_sector_used
+        cur_now = time.monotonic()
+        if not vlm_active or vlm_cfg is None:
+            return False
+        if cur_now - last_vlm_at < vlm_cfg.cooldown_sec:
+            return False
+        if stats.vlm_rescue_calls >= vlm_cfg.max_calls_per_wave:
+            return False
+
+        last_vlm_at = cur_now
+        stats.vlm_rescue_calls += 1
+        dec = request_vlm_rescue(
+            frame,
+            trigger=trigger,
+            quest_title=quest_title,
+            progress=prog,
+            coords=coords,
+            ocr_items=items,
+            recent_actions=recent_vlm_actions,
+            cfg=vlm_cfg,
+        )
+        if dec is None:
+            return False
+
+        safe_dec, was_blocked, block_reason = validate_rescue_decision(
+            dec,
+            ocr_items=items,
+            full_joined=joined,
+            center_joined=center_joined,
+            trigger=trigger,
+        )
+        if was_blocked:
+            stats.vlm_rescue_blocked += 1
+            if safe_dec.spend_risk:
+                stats.spend_guards_triggered += 1
+
+        print(
+            f"[Step {stats.steps}] [VLM-Rescue trigger={trigger}] {safe_dec.action} ({safe_dec.x},{safe_dec.y}) "
+            f"blocked={was_blocked}({block_reason}) {safe_dec.latency_ms:.0f}ms reason={safe_dec.reason!r}",
+            flush=True,
+        )
+        act = safe_dec.action
+        if act == "none":
+            return False
+        if act == "wait":
+            stats.vlm_rescue_executed += 1
+            stats.steps += 1
+            recent_vlm_actions.append(f"{trigger}:wait")
+            time.sleep(1.4)
+            return True
+        if act == "back":
+            back_btn = next(
+                ((bx + bw // 2, by + bh // 2) for txt, (bx, by, bw, bh) in items if txt.strip() in ("返回", "关闭") and by > 300),
+                (79, 1218),
+            )
+            _tap(sess, *back_btn)
+            stats.vlm_rescue_executed += 1
+            stats.steps += 1
+            recent_vlm_actions.append(f"{trigger}:back@{back_btn}")
+            return True
+        if act == "dismiss":
+            _tap(sess, safe_dec.x or 35, safe_dec.y or 180, jitter=2)
+            stats.vlm_rescue_executed += 1
+            stats.steps += 1
+            recent_vlm_actions.append(f"{trigger}:dismiss")
+            return True
+        if act == "swipe" and safe_dec.x is not None and safe_dec.y is not None and safe_dec.x2 is not None and safe_dec.y2 is not None:
+            sess.controller.post_swipe(safe_dec.x, safe_dec.y, safe_dec.x2, safe_dec.y2, 380).wait()
+            stats.vlm_rescue_executed += 1
+            stats.steps += 1
+            recent_vlm_actions.append(f"{trigger}:swipe({safe_dec.x},{safe_dec.y})->({safe_dec.x2},{safe_dec.y2})")
+            return True
+        if act == "tap" and safe_dec.x is not None and safe_dec.y is not None:
+            _tap(sess, safe_dec.x, safe_dec.y)
+            if trigger in ("stuck_moves", "coords_none", "no_progress") and not was_blocked:
+                last_tap_point = (safe_dec.x, safe_dec.y)
+                last_sector_used = None
+                stats.moves += 1
+            stats.vlm_rescue_executed += 1
+            stats.steps += 1
+            recent_vlm_actions.append(f"{trigger}:tap({safe_dec.x},{safe_dec.y})")
+            return True
+        return False
 
     while stats.steps < max_steps and time.monotonic() < deadline:
         now = time.monotonic()
@@ -1198,6 +1252,10 @@ def run_world_explorer(
             combat_wait_streak = 0
             home_subtab_taps = 0
             fox_puzzle_attempts = 0
+            coords_none_streak = 0
+            coords_none_escape_cycle = 0
+            recent_none_sectors.clear()
+            recent_none_frames.clear()
             valid_map = coords[0] if len(coords[0]) >= 3 else ""
             vmap_key = valid_map or (last_map_name_seen or "")
             tile_visits[(vmap_key, coords[1], coords[2])] = tile_visits.get((vmap_key, coords[1], coords[2]), 0) + 1
@@ -1236,6 +1294,9 @@ def run_world_explorer(
                 ug_no_prog = 0
                 wall_gate_hits = 0
                 poi_suppress_until = 0.0
+                coords_none_streak = 0
+                coords_none_escape_cycle = 0
+                recent_none_sectors.clear()
             stats.end_progress = prog
             last_prog = prog
             if quest_title:
@@ -1713,6 +1774,10 @@ def run_world_explorer(
                 or probe_act
             )
             dialogue_streak += 1
+            if same_story_repeats >= 6 and same_story_repeats % 4 == 2 and _try_vlm_rescue("stagnant_dialogue"):
+                stats.dialogues += 1
+                time.sleep(0.8)
+                continue
             if same_story_repeats >= 30 or dialogue_streak >= 90:
                 stats.stop_reason = f"stagnant_dialogue (repeats={same_story_repeats}, streak={dialogue_streak})"
                 break
@@ -1738,7 +1803,7 @@ def run_world_explorer(
         )
         safe_interact_words = MODAL_CONFIRM_WORDS + (
             "激活", "解锁", "开启", "交互", "调查", "启动", "祈祷", "参拜", "迎战", "打开", "拾取", "拔出", "使用",
-            "拉动", "转动", "拨动", "旋转", "按下", "推开",
+            "拉动", "转动", "拨动", "旋转", "按下", "推开", "放入", "安装", "修复",
         ) + (("传送",) if any(k in joined for k in ("失落传送阵", "古老的传送法阵", "通往地下", "封闭区域", "通往地上", "可返回")) else ()) + (
             ("下一层", "继续挑战", "离开副本", "退出副本", "返回", "领取奖励")
             if is_dungeon_modal
@@ -1852,6 +1917,10 @@ def run_world_explorer(
             if missing_coords_streak < 5:
                 time.sleep(1.2)
                 continue
+            if _try_vlm_rescue("unknown_popup"):
+                stats.popups_dismissed += 1
+                time.sleep(1.1)
+                continue
             _tap(sess, 35, 180)
             time.sleep(0.6)
             frame_after = sess.controller.post_screencap().wait().get()
@@ -1908,18 +1977,39 @@ def run_world_explorer(
 
         # Movement & stagnation tracking
         avatar_pos, avatar_visible = _find_avatar_center(items)
-        coords_changed = bool(last_coords is not None and coords != last_coords)
+        coords_changed = bool(coords is not None and last_coords is not None and coords != last_coords)
         avatar_shifted = bool(
             avatar_visible
             and last_avatar_pos is not None
             and math.hypot(avatar_pos[0] - last_avatar_pos[0], avatar_pos[1] - last_avatar_pos[1]) >= 18
         )
+        cur_small = frame[150:900:4, 50:560:4]
+        visual_oscillating = False
+        if coords is None and not detour_queue:
+            if len(recent_none_frames) >= 2:
+                hist_diffs = [
+                    float(np.abs(cur_small.astype(np.int16) - prev_s.astype(np.int16)).mean())
+                    for prev_s in list(recent_none_frames)[:-1]
+                ]
+                if min(hist_diffs) < 9.5:
+                    visual_oscillating = True
+            recent_none_frames.append(cur_small)
+            coords_none_streak += 1
+            if last_sector_used is not None:
+                recent_none_sectors.append(last_sector_used)
+                if len(recent_none_sectors) > 8:
+                    recent_none_sectors.pop(0)
+
         moved = False
-        if coords_changed or avatar_shifted:
+        if coords_changed or (avatar_shifted and not visual_oscillating):
             moved = True
-        elif last_frame is not None and not (last_tap_was_object and last_coords is not None and not progress_improved):
+        elif (
+            last_frame is not None
+            and not visual_oscillating
+            and not (last_tap_was_object and last_coords is not None and not progress_improved)
+        ):
             diff = float(np.abs(frame[150:900, 50:560].astype(np.int16) - last_frame[150:900, 50:560].astype(np.int16)).mean())
-            diff_thresh = 12.0 if (coords is not None and coords == last_coords) else 4.0
+            diff_thresh = 12.0 if (coords is None or coords == last_coords) else 4.0
             if diff >= diff_thresh:
                 moved = True
 
@@ -2035,6 +2125,11 @@ def run_world_explorer(
             time.sleep(1.6)
             continue
 
+        if no_progress_steps >= 15 and _try_vlm_rescue("no_progress"):
+            last_sector_used = None
+            time.sleep(1.2)
+            continue
+
         if stuck_moves >= 3:
             if stuck_moves == 3:
                 lx_c, ly_c = _quest_crosshair_xy(items)
@@ -2044,6 +2139,10 @@ def run_world_explorer(
                 last_sector_used = None
                 stats.steps += 1
                 time.sleep(1.4)
+                continue
+            if _try_vlm_rescue("stuck_moves"):
+                last_sector_used = None
+                time.sleep(1.2)
                 continue
             dirs = [(0, 240), (-220, 0), (0, -240), (220, 0)]
             dx, dy = dirs[spiral_idx % len(dirs)]
@@ -2085,6 +2184,52 @@ def run_world_explorer(
                 detour_cycle += 1
                 recent_coords_window.clear()
                 print(f"[Step {stats.steps}] Loop detected around {coords} -> queued relative obstacle detour (cycle={detour_cycle})!", flush=True)
+        elif not detour_queue:
+            none_sector_loop = (
+                len(recent_none_sectors) >= 5 and len(set(recent_none_sectors[-6:])) <= 3
+            )
+            if none_sector_loop or coords_none_streak >= 6:
+                if _try_vlm_rescue("coords_none"):
+                    coords_none_streak = 0
+                    recent_none_sectors.clear()
+                    recent_none_frames.clear()
+                    last_sector_used = None
+                    time.sleep(1.2)
+                    continue
+                loop_secs = set(recent_none_sectors[-6:])
+                for sec in loop_secs:
+                    angle_penalties[sec] = angle_penalties.get(sec, 0.0) + 6.0
+                    for nbr in ((sec - 1) % 12, (sec + 1) % 12):
+                        angle_penalties[nbr] = angle_penalties.get(nbr, 0.0) + 3.0
+                poi_suppress_until = max(poi_suppress_until, now + 90.0)
+                if coords_none_escape_cycle % 2 == 1 and (now - last_locator_tap_at >= 20.0):
+                    lx_c, ly_c = _quest_crosshair_xy(items)
+                    _tap(sess, lx_c, ly_c)
+                    last_locator_tap_at = now
+                    coords_none_escape_cycle += 1
+                    coords_none_streak = 0
+                    recent_none_sectors.clear()
+                    recent_none_frames.clear()
+                    last_sector_used = None
+                    print(
+                        f"[Step {stats.steps}] Coords-None stagnation/oscillation ({sorted(loop_secs)}) -> tapped quest locator ({lx_c},{ly_c})",
+                        flush=True,
+                    )
+                    stats.steps += 1
+                    time.sleep(1.5)
+                    continue
+                detour_queue.extend(
+                    _build_coords_none_escape_detours(loop_secs, coords_none_escape_cycle // 2)
+                )
+                coords_none_escape_cycle += 1
+                coords_none_streak = 0
+                recent_none_sectors.clear()
+                recent_none_frames.clear()
+                last_sector_used = None
+                print(
+                    f"[Step {stats.steps}] Coords-None stagnation/oscillation detected (secs={sorted(loop_secs)}, cycle={coords_none_escape_cycle}) -> queued escape detour!",
+                    flush=True,
+                )
 
         if detour_queue:
             dx_off, dy_off, dlabel = detour_queue.pop(0)
@@ -2105,6 +2250,7 @@ def run_world_explorer(
                 time.sleep(0.9)
                 continue
             last_tap_point = (dtx, dty)
+            last_sector_used = None
             _tap(sess, dtx, dty)
             stats.moves += 1
             print(f"[Step {stats.steps}] {dlabel} offset=({dx_off},{dy_off}) -> ({dtx},{dty}) | avatar={avatar_pos} coords={coords} prog={prog}", flush=True)
@@ -2213,6 +2359,15 @@ def run_world_explorer(
         )
         if near_hp4_east_lock:
             filtered_targets = [(tx, ty, lb) for tx, ty, lb in filtered_targets if tx < 385]
+        near_hp5_west_exit = bool(
+            coords
+            and "哈帕迪五" in coords[0]
+            and coords[1] <= 75
+            and (prog[0] if prog else 0) < 100
+            and "哈帕迪五" in active_quest
+        )
+        if near_hp5_west_exit:
+            filtered_targets = [(tx, ty, lb) for tx, ty, lb in filtered_targets if tx >= 260]
         if filtered_targets and stuck_moves == 0 and not prior_mismatch:
             tx, ty, label = filtered_targets[0]
             cooldown_pts.append((tx, ty, now + 22.0))
@@ -2302,6 +2457,8 @@ def run_world_explorer(
             ux, uy, ang_idx = (0.0, 1.0, 3) if stuck_moves == 0 else (0.71, 0.71, 1)  # Step S/SE back into 哈帕迪三 interior away from 哈帕迪二 border
         elif near_hp4_south_exit and stuck_moves < 2:
             ux, uy, ang_idx = (0.50, -0.87, 10) if stuck_moves == 0 else (0.0, -1.0, 9)  # Step NNE/N away from 怪诞浅滩 shallow bay into 哈帕迪四 east fog
+        elif near_hp5_west_exit and coords[1] <= 72 and stuck_moves < 2:
+            ux, uy, ang_idx = (1.0, 0.0, 0) if stuck_moves == 0 else (0.87, -0.50, 11)  # Walk E/ENE deep into 哈帕迪五 interior away from 哈帕迪四 border
         elif (
             cross_map_mismatch
             and coords
@@ -2341,12 +2498,12 @@ def run_world_explorer(
                 ux, uy, ang_idx = (0.0, -1.0, 9) if cx_m <= 64 else (-0.71, -0.71, 8)  # N/NW shallow corridor back out into 哈帕迪四
             elif "哈帕迪四" in coords[0]:
                 if "哈帕迪五" in active_quest and wall_gate_hits == 0:
-                    if cy_m < 53:
-                        ux, uy, ang_idx = 0.87, -0.50, 11  # ENE away from 怪诞浅滩 toward y≈55..60 east gate
+                    if cy_m < 56:
+                        ux, uy, ang_idx = 0.50, -0.87, 10  # NNE away from (65,53..54) barrier & ore toward open y=56..58 corridor
                     elif cy_m > 62:
-                        ux, uy, ang_idx = 0.87, 0.50, 1  # ESE toward y≈55..60 east gate
+                        ux, uy, ang_idx = 0.87, 0.50, 1  # ESE toward y≈56..60 east gate
                     else:
-                        ux, uy, ang_idx = 1.0, 0.0, 0  # East across 哈帕迪四 (68, 55) into 哈帕迪五
+                        ux, uy, ang_idx = 1.0, 0.0, 0  # East across 哈帕迪四 (68, 56..58) into 哈帕迪五
                 else:
                     ux, uy, ang_idx = 0.0, -1.0, 9  # North back toward 哈帕迪三
             elif "乐园海盗船" in coords[0]:
@@ -2393,6 +2550,8 @@ def run_world_explorer(
                 chosen = next((s for s in sectors if s[0] >= -0.25), (0.87, -0.50, 11.0))
             elif near_hp4_east_lock and chosen[0] > 0.25:
                 chosen = next((s for s in sectors if s[0] <= 0.25), (-0.87, 0.50, 5.0))
+            elif near_hp5_west_exit and chosen[0] < -0.20:
+                chosen = next((s for s in sectors if s[0] >= -0.20), (1.0, 0.0, 0.0))
             ux, uy, ang_idx = chosen[0], chosen[1], int(chosen[2])
 
         step_dist = random.randint(190, 240) if cross_map_mismatch else random.randint(170, 230)
