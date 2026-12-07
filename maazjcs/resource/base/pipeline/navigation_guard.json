@@ -1,0 +1,35 @@
+{
+    "HomeVisitorLetter": {
+        "recognition": {"type":"And","param":{"all_of":[
+            {"recognition":{"type":"OCR","param":{"roi":[150,355,425,58],"expected":["^亲爱的"]}}},
+            {"recognition":{"type":"OCR","param":{"roi":[387,510,185,64],"expected":["敬上"]}}},
+            {"recognition":{"type":"OCR","param":{"roi":[230,850,265,75],"expected":["^领取$"]}}}
+        ]}}
+    },
+    "MaterialPurchaseDialog": {
+        "recognition": {"type":"OCR","param":{"roi":[225,318,275,68],"expected":["^购买(?:铁矿锤|金矿镐|陈旧拳套|砂矿铲)$"]}}
+    },
+    "HermesHomeGift": {
+        "recognition": { "type": "OCR", "param": {
+            "roi": [85,320,550,540], "expected": ["还请收下这份谢礼"]
+        } }
+    },
+    "HermesHomeGiftClaim": {
+        "recognition": { "type": "OCR", "param": {
+            "roi": [250,818,220,140], "expected": ["^领取$"]
+        } }
+    },
+    "CancelPuzzleDifficultyChange": {
+        "recognition": { "type": "OCR", "param": {
+            "roi": [120,520,490,110], "expected": ["切换难度后不会保存当前关卡状态"]
+        } }
+    },
+    "ConfirmPuzzleExit": {
+        "recognition": { "type": "OCR", "param": {
+            "roi": [120,520,490,110], "expected": ["退出后不会保存当前关卡状态"]
+        } }
+    },
+    "NavigationRecovery": {
+        "action": { "type": "Custom", "param": { "custom_action": "navigation_guard" } }
+    }
+}

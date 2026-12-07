@@ -1,0 +1,26 @@
+# Python & venv
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# Large downloads, runtime logs, local screenshots
+downloads/
+logs/
+scratch/
+*.png
+*.jpg
+*.apk
+*.zip
+
+# MaaZjcs runtime / heavy binary assets (re-extracted from release zip)
+maazjcs/config/
+maazjcs/logs/
+maazjcs/debug/
+maazjcs/temp/
+maazjcs/agent/vendor/
+maazjcs/resource/base/image/
+maazjcs/resource/base/model/
+
+# OS
+.DS_Store

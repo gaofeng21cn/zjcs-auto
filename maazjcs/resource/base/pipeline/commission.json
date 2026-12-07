@@ -1,0 +1,34 @@
+{
+ "CommissionTask":{"action":{"type":"Custom","param":{"custom_action":"navigation_guard"}},"next":["CommissionOpenMenu"]},
+ "CommissionOpenMenu":{"recognition":{"type":"TemplateMatch","param":{"roi":[619,971,92,72],"template":"button/daily_entry.png"}},"action":{"type":"Click"},"post_delay":800,"next":["CommissionOpenTasks"]},
+ "CommissionOpenTasks":{"recognition":{"type":"OCR","param":{"expected":["^任务$"]}},"action":{"type":"Click"},"post_delay":1000,"next":["CommissionOpenTab"]},
+ "CommissionOpenTab":{"recognition":{"type":"OCR","param":{"roi":[340,1170,160,95],"expected":["^委托$"]}},"action":{"type":"Click"},"post_delay":1000,"next":["CommissionRun"]},
+ "CommissionRun":{"action":{"type":"Custom","param":{"custom_action":"commission_safe"}},"timeout":300000},
+ "CommissionTitle":{"recognition":{"type":"OCR","param":{"roi":[20,15,300,75],"expected":["委托任务"]}}},
+ "CommissionCount":{"recognition":{"type":"OCR","param":{"roi":[120,98,480,60],"expected":["[0-4][/／]4"]}}},
+ "CommissionAffinityPopup":{"recognition":{"type":"OCR","param":{"roi":[55,215,610,205],"expected":["好\\s*感\\s*度\\s*提\\s*升"]}}},
+ "CommissionClosePopupHint":{"recognition":{"type":"OCR","param":{"roi":[165,1140,400,100],"expected":["点击空白处关闭"]}}},
+ "CommissionSubmit":{"recognition":{"type":"OCR","param":{"roi":[20,155,680,1000],"expected":["^提交$"]}}},
+ "CommissionBounty":{"recognition":{"type":"OCR","param":{"roi":[10,155,700,1000],"expected":["重金悬赏"]}}},
+ "CommissionCardTitle":{"recognition":{"type":"OCR","param":{"roi":[10,150,700,1000],"expected":["收集.*","清理.*","消灭.*"]}}}
+ ,"CommissionForward":{"recognition":{"type":"OCR","param":{"roi":[20,155,680,1000],"expected":["^前往"]}}}
+ ,"CommissionMapConfirm":{"recognition":{"type":"OCR","param":{"roi":[140,520,450,130],"expected":["是否立即前往地图","是否进入.*进行探索","^是否进入山之国进探索[?？]?$"]}}}
+ ,"CommissionMapCancel":{"recognition":{"type":"OCR","param":{"roi":[100,700,250,75],"expected":["^取消$"]}}}
+ ,"CommissionAcquireChoice":{"recognition":{"type":"OCR","param":{"roi":[90,690,250,100],"expected":["前往获取"]}}}
+ ,"CommissionMapGear":{"recognition":{"type":"TemplateMatch","param":{"roi":[242,820,60,230],"template":"button/auto_button.png","threshold":0.85}}}
+ ,"CommissionMapProgress":{"recognition":{"type":"OCR","param":{"roi":[93,888,54,39],"only_rec":true,"expected":["^[0-9]{1,2}[/／][0-9]{1,2}[.．。]?$"]}}}
+ ,"CommissionHostTitle":{"recognition":{"type":"OCR","param":{"roi":[260,395,200,70],"expected":["^托管$"]}}}
+ ,"CommissionCollectHostTitle":{"recognition":{"type":"OCR","param":{"roi":[260,290,200,75],"expected":["^托管$"]}}}
+ ,"CommissionHostProgress":{"recognition":{"type":"OCR","param":{"roi":[355,625,110,55],"expected":["[0-9]+[/／][0-9]+"]}}}
+ ,"CommissionHostCost":{"recognition":{"type":"OCR","param":{"roi":[470,695,150,55],"expected":["[0-9]+[/／][0-9]+"]}}}
+ ,"CommissionHostAmount":{"recognition":{"type":"OCR","param":{"roi":[310,795,100,45],"expected":["^[0-9]+$"]}}}
+ ,"CommissionHostStart":{"recognition":{"type":"OCR","param":{"roi":[230,870,260,70],"expected":["^开始托管$"]}}}
+ ,"CommissionCollectProgress":{"recognition":{"type":"OCR","param":{"roi":[255,512,235,60],"expected":["[0-9]+[/／][0-9]+"]}}}
+ ,"CommissionCollectCost":{"recognition":{"type":"OCR","param":{"roi":[470,590,150,60],"expected":["[0-9]+[/／][0-9]+"]}}}
+ ,"CommissionCollectExpected":{"recognition":{"type":"OCR","param":{"roi":[474,638,69,61],"only_rec":true,"expected":["^[0-9]+$"]}}}
+ ,"CommissionCollectAmount":{"recognition":{"type":"OCR","param":{"roi":[310,733,100,68],"expected":["^[0-9]+$"]}}}
+ ,"CommissionCollectStart":{"recognition":{"type":"OCR","param":{"roi":[230,815,260,70],"expected":["^开始托管$"]}}}
+ ,"CommissionReturnMenu":{"recognition":{"type":"TemplateMatch","param":{"roi":[619,971,92,72],"template":"button/daily_entry.png"}},"action":{"type":"Click"},"post_delay":800,"next":["CommissionReturnTasks"]}
+ ,"CommissionReturnTasks":{"recognition":{"type":"OCR","param":{"expected":["^任务$"]}},"action":{"type":"Click"},"post_delay":1000,"next":["CommissionReturnTab"]}
+ ,"CommissionReturnTab":{"recognition":{"type":"OCR","param":{"roi":[340,1170,160,95],"expected":["^委托$"]}},"action":{"type":"Click"},"post_delay":1000}
+}

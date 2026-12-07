@@ -1,0 +1,17 @@
+{
+    "MaterialOrderLimit": {
+        "recognition": {"type":"OCR","param":{"roi":[396,748,225,48],"expected":["今日限购"]}}
+    },
+    "MaterialOrderAmount": {
+        "recognition": {"type":"OCR","param":{"roi":[319,672,83,55],"expected":["^[0-9]{1,2}$"]}}
+    },
+    "MaterialOrderCost": {
+        "recognition": {"type":"OCR","param":{"roi":[499,808,102,57],"expected":["^[0-9]+$"]}}
+    },
+    "MaterialDiamondBalance": {
+        "recognition": {"type":"OCR","param":{"roi":[605,29,71,44],"expected":["^[0-9]+(?:\\.[0-9]+)?万?$"]}}
+    },
+    "MaterialOrderBuy": {
+        "recognition": {"type":"OCR","param":{"roi":[382,802,109,64],"expected":["^购买$"]}}
+    }
+}

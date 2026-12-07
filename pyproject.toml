@@ -1,0 +1,11 @@
+[project]
+name = "zjcs-auto"
+version = "0.1.0"
+description = "macOS native MaaFramework zero-token runner and world explorer for Zhangjian Chuanshuo"
+requires-python = ">=3.11,<3.14"
+dependencies = [
+    "maafw==5.14.3",
+    "opencv-python>=4.9.0",
+    "numpy>=1.26.0",
+    "pillow>=10.0.0",
+]

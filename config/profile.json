@@ -1,0 +1,91 @@
+{
+  "device": {
+    "serial": "emulator-5554",
+    "avd_name": "zjcs-720p-api35",
+    "short_side": 720,
+    "avatar_name": ""
+  },
+  "policy": {
+    "forbid_real_money": true,
+    "protect_orange_gear_by_default": true,
+    "require_explicit_allow_spend_for": [
+      "Store",
+      "Tree",
+      "Wish",
+      "CountryGacha",
+      "Material",
+      "Equipment",
+      "Fruit"
+    ]
+  },
+  "presets": {
+    "safe_daily": [
+      "StartUp",
+      "Mail",
+      "Bed",
+      "Cart",
+      "RewardRecovery",
+      "Adventure",
+      "Guild",
+      "Arena",
+      "FantasyStairs",
+      "BeastTrial",
+      "CommissionTask",
+      "Prize"
+    ],
+    "ai_upgrade": [
+      "Store",
+      "Equipment",
+      "Material",
+      "Tree",
+      "Wish",
+      "CountryGacha"
+    ]
+  },
+  "task_defaults": {
+    "Guild": {
+      "公会捐赠上限": "3",
+      "公会首领次数": "1"
+    },
+    "Prize": {
+      "领取免费奖励": "Yes",
+      "禁止消耗钻石": "Yes"
+    },
+    "Store": {
+      "杂货购买格数": "9",
+      "杂货刷新次数": "0",
+      "宝库购买格数": "1"
+    },
+    "Material": {
+      "素材多选": "砂矿,铁矿,精华",
+      "铁矿额外购买次数": "0",
+      "金矿额外购买次数": "0",
+      "精华额外购买次数": "0",
+      "砂矿额外购买次数": "0",
+      "铁矿使用方式": "用完全部素材",
+      "砂矿使用方式": "用完全部素材",
+      "金矿使用方式": "不使用",
+      "精华使用方式": "用完全部素材"
+    },
+    "Tree": {
+      "每日结缘次数": "0",
+      "购买宠物素材": "No"
+    },
+    "Wish": {
+      "高阶祈愿次数": "0",
+      "常驻祈愿次数": "0",
+      "友情祈愿次数": "0"
+    },
+    "CountryGacha": {
+      "国度蓝券次数": "0",
+      "国度紫券次数": "0",
+      "国度橙券次数": "0",
+      "国度金券次数": "0"
+    },
+    "Energy": {
+      "体力选择": "砂矿",
+      "体力消耗模式": "固定次数",
+      "体力使用次数": "10"
+    }
+  }
+}

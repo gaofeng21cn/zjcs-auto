@@ -1,0 +1,330 @@
+{
+    "Material": {
+        "next": [
+            "[JumpBack]CancelFortuneFruitSpend",
+            "[JumpBack]LeaveCurrentPage",
+            "[JumpBack]CloseGift",
+            "[JumpBack]CloseByClickBlank",
+            "[JumpBack]CardPage",
+            "[JumpBack]NotePage",
+            "OpenMeterial"
+        ]
+    },
+    "OpenMeterial": {
+        "recognition": {
+            "type": "OCR",
+            "param": {
+                "roi": [13,910,405,232],
+                "expected": [
+                    "素材"
+                ]
+            }
+        },
+        "action": {
+            "type": "Click"
+        },
+        "next": [
+            "[JumpBack]Iron", 
+            "[JumpBack]Gold",
+            "[JumpBack]Monster",
+            "[JumpBack]Gravel",
+            "LeaveCurrentPage"  // 退出素材页面
+        ],
+        "post_delay": 2000
+    },
+    "Iron": {
+        "recognition": {
+            "type": "OCR",
+            "param": {
+                "roi": [
+                    23,
+                    445,
+                    327,
+                    162
+                ],
+                "expected": [
+                    "铁石矿洞"
+                ]
+            }
+        },
+        "action": {
+            "type": "Click"
+        },
+        "next": [
+            "[JumpBack]BuyIronMaterial",
+            "FinishIronWithoutUse",
+            "FinishIronWhenEmpty",
+            "[JumpBack]MagnifyingGlass",  // 识别放大镜
+            "[JumpBack]DigIron",
+            "LeaveCurrentPage"
+        ],
+        "enabled": false,
+        "post_delay": 2000,
+        "max_hit": 1  // 只进一次页面
+    },
+    "Gold": {
+        "recognition": {
+            "type": "OCR",
+            "param": {
+                "roi":[
+                    378,
+                    446,
+                    324,
+                    159
+                ],
+                "expected": [
+                    "黄金矿洞"
+                ]
+            }
+        },
+        "action": {
+            "type": "Click"
+        },
+        "next": [
+            "[JumpBack]BuyGoldMaterial",
+            "FinishGoldWithoutUse",
+            "FinishGoldWhenEmpty",
+            "[JumpBack]MagnifyingGlass",  // 识别放大镜
+            "[JumpBack]DigGold",
+            "LeaveCurrentPage"
+        ],
+        "enabled": false,
+        "post_delay": 2000,
+        "max_hit": 1  // 只进一次页面
+    },
+    "Monster": {
+        "recognition": {
+            "type": "OCR",
+            "param": {
+                "roi":[
+                    24,
+                    954,
+                    326,
+                    154
+                ],
+                "expected": [
+                    "怪物洞窟"
+                ]
+            }
+        },
+        "action": {
+            "type": "Click"
+        },
+        "next": [
+            "[JumpBack]BuyMonsterMaterial",
+            "FinishMonsterWithoutUse",
+            "FinishMonsterWhenEmpty",
+            "[JumpBack]MagnifyingGlass",  // 识别放大镜
+            "[JumpBack]DigMonster",
+            "LeaveCurrentPage"
+        ],
+        "enabled": false,
+        "post_delay": 2000,
+        "max_hit": 1 // 只进一次页面
+    },
+    "Gravel": {
+        "recognition": {
+            "type": "OCR",
+            "param": {
+                "roi":[
+                    379,
+                    952,
+                    323,
+                    157
+                ],
+                "expected": [
+                    "砂石矿洞"
+                ]
+            }
+        },
+        "action": {
+            "type": "Click"
+        },
+        "next": [
+            "[JumpBack]BuyGravelMaterial",
+            "FinishGravelWithoutUse",
+            "FinishGravelWhenEmpty",
+            "[JumpBack]MagnifyingGlass",  // 识别放大镜
+            "[JumpBack]DigGravel",
+            "LeaveCurrentPage"
+        ],
+        "enabled": false,
+        "post_delay": 2000,
+        "max_hit": 1  // 只进一次页面
+    },
+    "CloseQuickButton": {
+        "enabled": false,
+        "recognition": {
+            "type": "And",
+            "param": {
+                "all_of": [
+                    {
+                        "recognition": {
+                            "type": "OCR",
+                            "param": {
+                                "roi": [261,1032,108,48],
+                                "expected": [
+                                    "快捷"
+                                ]
+                            }
+                        }
+                    },
+                    {
+                        "recognition": {
+                            "type": "OCR",
+                            "param": {
+                                "roi": [370,1034,88,44],
+                                "expected": [
+                                    "开"
+                                ]
+                            }
+                        }
+                    }
+                ]
+            }
+        },
+        "action": {
+            "type": "Click",
+            "param": {
+                "target": [378,1040,73,30]
+            }
+        },
+        "post_delay": 500
+    },
+    "MagnifyingGlass": {
+        "recognition": {
+            "type": "TemplateMatch",
+            "param": {
+                "roi": [271,832,181,181],
+                "template": [
+                    "materials/magnifying_glass.png"
+                ]
+            }
+        },
+        "action": {
+            "type": "Click",
+            "param": { "target_offset": [32,28,-64,-56] }
+        },
+        "post_delay": 5000
+    },
+    "BuyIronMaterial": {
+        "action": {"type":"Custom","param":{"custom_action":"material_purchase","custom_action_param":{"title":"铁矿锤","target":0}}},
+        "enabled": false,
+        "max_hit": 1
+    },
+    "BuyGoldMaterial": {
+        "action": {"type":"Custom","param":{"custom_action":"material_purchase","custom_action_param":{"title":"金矿镐","target":0}}},
+        "enabled": false,
+        "max_hit": 1
+    },
+    "BuyMonsterMaterial": {
+        "action": {"type":"Custom","param":{"custom_action":"material_purchase","custom_action_param":{"title":"陈旧拳套","target":0}}},
+        "enabled": false,
+        "max_hit": 1
+    },
+    "BuyGravelMaterial": {
+        "action": {"type":"Custom","param":{"custom_action":"material_purchase","custom_action_param":{"title":"砂矿铲","target":0}}},
+        "enabled": false,
+        "max_hit": 1
+    },
+    "CancelMaterialPurchase": {
+        "recognition": {
+            "type": "OCR",
+            "param": { "roi": [105,805,250,65], "expected": ["取消"] }
+        },
+        "action": { "type": "Click", "param": { "target": [210,824,32,18] } },
+        "post_delay": 500
+    },
+    "FinishIronWhenEmpty": {
+        "recognition": { "type": "OCR", "param": { "roi": [235,320,255,65], "expected": ["购买铁矿锤"] } },
+        "action": { "type": "Click", "param": { "target": [210,824,32,18] } },
+        "next": ["LeaveCurrentPage"],
+        "post_delay": 800
+    },
+    "FinishGoldWhenEmpty": {
+        "recognition": { "type": "OCR", "param": { "roi": [235,320,255,65], "expected": ["购买金矿镐"] } },
+        "action": { "type": "Click", "param": { "target": [210,824,32,18] } },
+        "next": ["LeaveCurrentPage"],
+        "post_delay": 800
+    },
+    "FinishMonsterWhenEmpty": {
+        "recognition": { "type": "OCR", "param": { "roi": [235,320,255,65], "expected": ["购买陈旧拳套"] } },
+        "action": { "type": "Click", "param": { "target": [210,824,32,18] } },
+        "next": ["LeaveCurrentPage"],
+        "post_delay": 800
+    },
+    "FinishGravelWhenEmpty": {
+        "recognition": { "type": "OCR", "param": { "roi": [235,320,255,65], "expected": ["购买砂矿铲"] } },
+        "action": { "type": "Click", "param": { "target": [210,824,32,18] } },
+        "next": ["LeaveCurrentPage"],
+        "post_delay": 800
+    },
+    "DigIron": {
+        "recognition": {
+            "type": "TemplateMatch",
+            "param": {
+                "roi": [271,832,181,181],
+                "template": [
+                    "materials/iron_hammer.png"
+                ]
+            }
+        },
+        "action": {
+            "type": "Custom",
+            "param": { "custom_action": "material_quick_dig" }
+        },
+        "post_delay": 2000,
+        "max_hit": 10  // 默认10次挖矿
+    },
+    "DigGold": {
+        "recognition": {
+            "type": "TemplateMatch",
+            "param": {
+                "roi": [271,832,181,181],
+                "template": [
+                    "materials/gold_pickaxe.png"
+                ]
+            }
+        },
+        "action": {
+            "type": "Custom",
+            "param": { "custom_action": "material_quick_dig" }
+        },
+        "post_delay": 2000,
+        "max_hit": 10  // 默认10次挖矿
+    },
+    "DigMonster": {
+        "recognition": {
+            "type": "TemplateMatch",
+            "param": {
+                "roi": [271,832,181,181],
+                "template": [
+                    "materials/monster_boxing.png"
+                ]
+            }
+        },
+        "action": {
+            "type": "Custom",
+            "param": { "custom_action": "material_quick_dig" }
+        },
+        "post_delay": 2000,
+        "max_hit": 10  // 默认10次挖矿
+    },
+    "DigGravel": {
+        "recognition": {
+            "type": "TemplateMatch",
+            "param": {
+                "roi": [271,832,181,181],
+                "template": [
+                    "materials/gravel_shovel.png"
+                ]
+            }
+        },
+        "action": {
+            "type": "Custom",
+            "param": { "custom_action": "material_quick_dig" }
+        },
+        "post_delay": 2000,
+        "max_hit": 10  // 默认10次挖矿
+    }
+}
