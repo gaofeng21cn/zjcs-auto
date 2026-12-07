@@ -706,6 +706,7 @@ def main() -> int:
     parser.add_argument("--local-vlm-url", default=None, help="Override local VLM OpenAI-compatible base URL")
     parser.add_argument("--local-vlm-model", default=None, help="Override local VLM model name")
     parser.add_argument("--local-vlm-coord-mode", choices=["norm1000", "pixel", "auto"], default=None, help="Override VLM coordinate scaling mode")
+    parser.add_argument("--local-vlm-wake-cmd", default=None, help="Override optional wake command when VLM endpoint is offline")
     args = parser.parse_args()
 
     world_steps = args.world_steps if args.world_steps is not None else (300 if args.campaign else 80)
@@ -753,6 +754,7 @@ def main() -> int:
         base_url=args.local_vlm_url,
         model=args.local_vlm_model,
         coord_mode=args.local_vlm_coord_mode,
+        wake_cmd=args.local_vlm_wake_cmd,
     )
 
     t_all = time.monotonic()

@@ -48,7 +48,7 @@
 7. **混合双层路线：零 Token 规则快路径 + 局域网 8B 手机 GUI VLM 按需脱困（v5.32 确立）**：
    - **模型选型**：不采用 PC 键鼠流 30Hz 通用游戏 Agent（如 Lumine 2，相对位移/高频操作与安卓 `720×1280` 绝对点触和消费红线错配）；选用轻量化手机 GUI 专精模型 **`GUI-Owl-1.5-8B-Instruct`**（`Q4_K_M` 4.68 GB + `mmproj-Q8_0` 0.70 GB，经 `llama-server --image-min-tokens 1024 --jinja -fa on` 暴露 OpenAI 兼容接口，`norm1000` 坐标），卸载至局域网独立 GPU 节点，零占本机开发机 CPU/内存、零 API Token。
    - **触发与确定性安全门禁**：仅在 `stagnant_dialogue`、`unknown_popup`、`stuck_moves >= 4`、`coords_none & no_progress >= 15` 4 类卡点按需触发（冷却 `10s`、单波上限 `45`）；`back` 严禁发安卓系统 `KEYCODE_BACK`，统一映射为界面返回/关闭或 `(79, 1218)`；`validate_rescue_decision` 强制拦截 90px/居中弹窗中的 RMB/星钻/时间结晶/橙装风险（保留狐狸甲虫白名单），并拦截走图顶栏货币区（`y < 115`）、底栏导航区（`y > 1160` 除返回键）及右上小地图（`x >= 550, y <= 275`）；解析失败或服务不可达一律 fail-open 退回纯脚本。
-   - **离线与常驻经验**：在 Prompt 中明确游戏地形避障（避开棕榈树/树冠/水面/悬崖）可将纯视觉 6 图盲测推至 `5/6 PASS`（`0.7~1.0s`）；若局域网 GPU 节点通过 Windows + WSL2 托管 `llama-server`，SSH 退出 ~15s 后 WSL2 易自动退出导致 `ConnectionResetError`，应使用 Windows 计划任务前台持有 `wsl.exe` 进程并配合 `netsh interface portproxy` 转发端口。
+   - **离线与常驻经验**：在 Prompt 中明确游戏地形避障（避开棕榈树/树冠/水面/悬崖）可将纯视觉 6 图盲测推至 `5/6 PASS`（`0.7~1.0s`）；若局域网 GPU 节点通过 Windows + WSL2 托管 `llama-server`，SSH 退出 ~15s 后 WSL2 易自动退出导致 `ConnectionResetError`，应使用 Windows 计划任务前台持有 `wsl.exe` 进程并配合 `netsh interface portproxy` 转发端口。同时服务端内建 30 分钟无推理自动卸载退出（释放显存与 `wsl.exe` 让宿主机走常规自动休眠），客户端通过 gitignored 的 `config/profile.local.json` `wake_cmd` 在检测到离线时按需自动唤醒并刷新端口转发（不可达仍 fail-open）。
 
 ---
 

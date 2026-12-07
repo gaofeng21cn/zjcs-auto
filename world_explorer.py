@@ -25,6 +25,7 @@ from local_vlm_rescue import (
     STRICT_FORBIDDEN_SPEND_KEYWORDS,
     VlmRescueConfig,
     check_vlm_health,
+    ensure_vlm_ready,
     has_spend_risk as _has_spend_risk,
     is_safe_fox_puzzle_solve as _is_safe_fox_puzzle_solve,
     request_vlm_rescue,
@@ -1066,9 +1067,10 @@ def run_world_explorer(
     stats = WorldStats()
     vlm_active = bool(vlm_cfg and vlm_cfg.enabled)
     last_vlm_at = 0.0
+    last_vlm_wake_at = 0.0
     recent_vlm_actions: list[str] = []
     if vlm_active and vlm_cfg is not None:
-        vlm_ok, vlm_msg = check_vlm_health(vlm_cfg)
+        vlm_ok, vlm_msg = ensure_vlm_ready(vlm_cfg)
         if vlm_ok:
             print(f"[VLM-Rescue] Enabled ({vlm_cfg.base_url} model={vlm_cfg.model} mode={vlm_cfg.coord_mode}): {vlm_msg}", flush=True)
         else:
@@ -1129,7 +1131,7 @@ def run_world_explorer(
     )
 
     def _try_vlm_rescue(trigger: str) -> bool:
-        nonlocal last_vlm_at, last_tap_point, last_sector_used
+        nonlocal last_vlm_at, last_vlm_wake_at, last_tap_point, last_sector_used
         cur_now = time.monotonic()
         if not vlm_active or vlm_cfg is None:
             return False
@@ -1150,6 +1152,27 @@ def run_world_explorer(
             recent_actions=recent_vlm_actions,
             cfg=vlm_cfg,
         )
+        if (
+            dec is None
+            and vlm_cfg.wake_cmd.strip()
+            and cur_now - last_vlm_wake_at >= vlm_cfg.wake_cooldown_sec
+        ):
+            ok_now, _ = check_vlm_health(vlm_cfg, timeout_sec=2.0)
+            if not ok_now:
+                last_vlm_wake_at = cur_now
+                woke_ok, woke_msg = ensure_vlm_ready(vlm_cfg)
+                print(f"[VLM-Rescue] Mid-wave wake={'ok' if woke_ok else 'fail'} ({woke_msg})", flush=True)
+                if woke_ok:
+                    dec = request_vlm_rescue(
+                        frame,
+                        trigger=trigger,
+                        quest_title=quest_title,
+                        progress=prog,
+                        coords=coords,
+                        ocr_items=items,
+                        recent_actions=recent_vlm_actions,
+                        cfg=vlm_cfg,
+                    )
         if dec is None:
             return False
 

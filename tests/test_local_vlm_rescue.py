@@ -1,4 +1,5 @@
 import json
+import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -9,6 +10,7 @@ from local_vlm_rescue import (
     RescueDecision,
     VlmRescueConfig,
     check_vlm_health,
+    ensure_vlm_ready,
     has_spend_risk,
     is_safe_fox_puzzle_solve,
     load_vlm_rescue_config,
@@ -178,6 +180,49 @@ class TestLocalVlmRescue(unittest.TestCase):
         self.assertEqual(cfg.model, "M2")
         self.assertEqual(cfg.coord_mode, "pixel")
         self.assertTrue(has_spend_risk("每日首充礼包"))
+
+    def test_load_vlm_rescue_config_merges_profile_local_json(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            (root / "profile.json").write_text(
+                json.dumps({"vlm_rescue": {"base_url": "http://10.0.0.1:8095/v1", "timeout_sec": 15}}),
+                encoding="utf-8",
+            )
+            (root / "profile.local.json").write_text(
+                json.dumps({"vlm_rescue": {"wake_cmd": "echo wake-now", "wake_timeout_sec": 75}}),
+                encoding="utf-8",
+            )
+            with mock.patch.dict("os.environ", {"ZJCS_VLM_WAKE_CMD": ""}, clear=False):
+                cfg = load_vlm_rescue_config(root / "profile.json", enabled=True)
+            self.assertEqual(cfg.base_url, "http://10.0.0.1:8095/v1")
+            self.assertEqual(cfg.wake_cmd, "echo wake-now")
+            self.assertEqual(cfg.wake_timeout_sec, 75.0)
+
+    def test_ensure_vlm_ready_wakes_and_polls_until_healthy(self) -> None:
+        cfg = VlmRescueConfig(enabled=True, wake_cmd="echo wake", wake_timeout_sec=5.0)
+        health_seq = [(False, "offline"), (False, "booting"), (True, "ok models=['M']")]
+        with (
+            mock.patch("local_vlm_rescue.check_vlm_health", side_effect=health_seq) as m_health,
+            mock.patch("local_vlm_rescue.subprocess.run") as m_run,
+            mock.patch("local_vlm_rescue.time.sleep") as m_sleep,
+        ):
+            m_run.return_value = mock.Mock(returncode=0, stdout="WAKE_OK", stderr="")
+            ok, msg = ensure_vlm_ready(cfg, poll_interval_sec=0.05)
+        self.assertTrue(ok)
+        self.assertIn("woke in", msg)
+        m_run.assert_called_once()
+        self.assertEqual(m_health.call_count, 3)
+        self.assertEqual(m_sleep.call_count, 1)
+
+    def test_ensure_vlm_ready_fail_open_on_wake_failure(self) -> None:
+        cfg = VlmRescueConfig(enabled=True, wake_cmd="false", wake_timeout_sec=0.1)
+        with (
+            mock.patch("local_vlm_rescue.check_vlm_health", return_value=(False, "still down")),
+            mock.patch("local_vlm_rescue.subprocess.run", side_effect=RuntimeError("boom")),
+        ):
+            ok, msg = ensure_vlm_ready(cfg, poll_interval_sec=0.05)
+        self.assertFalse(ok)
+        self.assertIn("wake timeout", msg)
 
 
 if __name__ == "__main__":

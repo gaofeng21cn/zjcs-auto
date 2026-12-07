@@ -8,6 +8,7 @@ import json
 import math
 import os
 import re
+import subprocess
 import time
 import urllib.error
 import urllib.request
@@ -145,6 +146,9 @@ class VlmRescueConfig:
     timeout_sec: float = 20.0
     cooldown_sec: float = 10.0
     max_calls_per_wave: int = 45
+    wake_cmd: str = ""
+    wake_timeout_sec: float = 90.0
+    wake_cooldown_sec: float = 120.0
 
 
 @dataclass
@@ -160,6 +164,31 @@ class RescueDecision:
     raw_reply: str = ""
 
 
+def _apply_vlm_profile_section(cfg: VlmRescueConfig, sec: Any) -> None:
+    if not isinstance(sec, dict):
+        return
+    if sec.get("base_url"):
+        cfg.base_url = str(sec["base_url"]).strip()
+    if sec.get("model"):
+        cfg.model = str(sec["model"]).strip()
+    if sec.get("api_key"):
+        cfg.api_key = str(sec["api_key"]).strip()
+    if sec.get("coord_mode") in ("norm1000", "pixel", "auto"):
+        cfg.coord_mode = str(sec["coord_mode"])
+    if sec.get("timeout_sec") is not None:
+        cfg.timeout_sec = float(sec["timeout_sec"])
+    if sec.get("cooldown_sec") is not None:
+        cfg.cooldown_sec = float(sec["cooldown_sec"])
+    if sec.get("max_calls_per_wave") is not None:
+        cfg.max_calls_per_wave = int(sec["max_calls_per_wave"])
+    if sec.get("wake_cmd"):
+        cfg.wake_cmd = str(sec["wake_cmd"]).strip()
+    if sec.get("wake_timeout_sec") is not None:
+        cfg.wake_timeout_sec = float(sec["wake_timeout_sec"])
+    if sec.get("wake_cooldown_sec") is not None:
+        cfg.wake_cooldown_sec = float(sec["wake_cooldown_sec"])
+
+
 def load_vlm_rescue_config(
     profile_path: Path | None = None,
     *,
@@ -167,41 +196,37 @@ def load_vlm_rescue_config(
     base_url: str | None = None,
     model: str | None = None,
     coord_mode: str | None = None,
+    wake_cmd: str | None = None,
 ) -> VlmRescueConfig:
-    """Load VLM rescue settings from profile.json -> env vars -> CLI overrides."""
+    """Load VLM rescue settings from profile.json -> profile.local.json -> env vars -> CLI overrides."""
     cfg = VlmRescueConfig(enabled=enabled)
     p = profile_path or DEFAULT_PROFILE_PATH
-    if p.exists():
-        try:
-            data = json.loads(p.read_text(encoding="utf-8"))
-            sec = data.get("vlm_rescue") or {}
-            if isinstance(sec, dict):
-                if sec.get("base_url"):
-                    cfg.base_url = str(sec["base_url"]).strip()
-                if sec.get("model"):
-                    cfg.model = str(sec["model"]).strip()
-                if sec.get("api_key"):
-                    cfg.api_key = str(sec["api_key"]).strip()
-                if sec.get("coord_mode") in ("norm1000", "pixel", "auto"):
-                    cfg.coord_mode = str(sec["coord_mode"])
-                if sec.get("timeout_sec") is not None:
-                    cfg.timeout_sec = float(sec["timeout_sec"])
-                if sec.get("cooldown_sec") is not None:
-                    cfg.cooldown_sec = float(sec["cooldown_sec"])
-                if sec.get("max_calls_per_wave") is not None:
-                    cfg.max_calls_per_wave = int(sec["max_calls_per_wave"])
-        except Exception:
-            pass
+    for cfg_path in (p, p.with_name("profile.local.json")):
+        if cfg_path.exists():
+            try:
+                data = json.loads(cfg_path.read_text(encoding="utf-8"))
+                _apply_vlm_profile_section(cfg, data.get("vlm_rescue"))
+            except Exception:
+                pass
 
     env_url = os.environ.get("ZJCS_VLM_URL", "").strip()
     env_model = os.environ.get("ZJCS_VLM_MODEL", "").strip()
     env_mode = os.environ.get("ZJCS_VLM_COORD_MODE", "").strip()
+    env_wake = os.environ.get("ZJCS_VLM_WAKE_CMD", "").strip()
+    env_wake_timeout = os.environ.get("ZJCS_VLM_WAKE_TIMEOUT_SEC", "").strip()
     if env_url:
         cfg.base_url = env_url
     if env_model:
         cfg.model = env_model
     if env_mode in ("norm1000", "pixel", "auto"):
         cfg.coord_mode = env_mode
+    if env_wake:
+        cfg.wake_cmd = env_wake
+    if env_wake_timeout:
+        try:
+            cfg.wake_timeout_sec = float(env_wake_timeout)
+        except ValueError:
+            pass
 
     if base_url:
         cfg.base_url = base_url.strip()
@@ -209,6 +234,8 @@ def load_vlm_rescue_config(
         cfg.model = model.strip()
     if coord_mode in ("norm1000", "pixel", "auto"):
         cfg.coord_mode = coord_mode
+    if wake_cmd:
+        cfg.wake_cmd = wake_cmd.strip()
     return cfg
 
 
@@ -234,6 +261,53 @@ def check_vlm_health(cfg: VlmRescueConfig, timeout_sec: float = 3.0) -> tuple[bo
         return True, f"ok models={models or ['unknown']}"
     except Exception as exc:
         return False, f"{type(exc).__name__}: {exc}"
+
+
+def ensure_vlm_ready(
+    cfg: VlmRescueConfig,
+    *,
+    health_timeout_sec: float = 3.0,
+    poll_interval_sec: float = 2.0,
+) -> tuple[bool, str]:
+    """Check endpoint health and run optional wake_cmd + poll until healthy (fail-open)."""
+    ok, msg = check_vlm_health(cfg, timeout_sec=health_timeout_sec)
+    if ok:
+        return True, msg
+    wake_cmd = cfg.wake_cmd.strip()
+    if not wake_cmd:
+        return False, msg
+
+    t0 = time.monotonic()
+    print(f"[VLM-Rescue] Service offline ({msg}); running wake_cmd...", flush=True)
+    try:
+        proc = subprocess.run(
+            wake_cmd,
+            shell=True,
+            timeout=max(5.0, cfg.wake_timeout_sec),
+            capture_output=True,
+            text=True,
+        )
+        if proc.stdout.strip():
+            print(f"[VLM-Rescue] wake_cmd: {proc.stdout.strip()[:240]}", flush=True)
+        if proc.returncode != 0:
+            err_msg = (proc.stderr or proc.stdout or f"rc={proc.returncode}").strip()[:240]
+            print(f"[VLM-Rescue] wake_cmd exited {proc.returncode}: {err_msg}", flush=True)
+    except Exception as exc:
+        print(f"[VLM-Rescue] wake_cmd error: {type(exc).__name__}: {exc}", flush=True)
+
+    deadline = t0 + max(0.1, cfg.wake_timeout_sec)
+    last_msg = msg
+    while True:
+        ok2, h_msg = check_vlm_health(cfg, timeout_sec=health_timeout_sec)
+        if ok2:
+            elapsed = max(0.0, time.monotonic() - t0)
+            return True, f"woke in {elapsed:.1f}s ({h_msg})"
+        last_msg = h_msg
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            break
+        time.sleep(min(max(0.1, poll_interval_sec), remaining))
+    return False, f"wake timeout ({last_msg})"
 
 
 def encode_frame_jpeg(frame: np.ndarray, quality: int = 80) -> str:
@@ -765,12 +839,20 @@ def main() -> int:
     parser.add_argument("--url", default=None, help="OpenAI-compatible base URL")
     parser.add_argument("--model", default=None, help="Served model name")
     parser.add_argument("--coord-mode", choices=["norm1000", "pixel", "auto"], default=None)
+    parser.add_argument("--wake-cmd", default=None, help="Override optional wake command when offline")
+    parser.add_argument("--auto-wake", action="store_true", help="Invoke configured wake_cmd if offline")
     parser.add_argument("--health", action="store_true", help="Only run health probe")
     args = parser.parse_args()
 
     if args.health and not args.bench:
-        cfg = load_vlm_rescue_config(enabled=True, base_url=args.url, model=args.model, coord_mode=args.coord_mode)
-        ok, msg = check_vlm_health(cfg)
+        cfg = load_vlm_rescue_config(
+            enabled=True,
+            base_url=args.url,
+            model=args.model,
+            coord_mode=args.coord_mode,
+            wake_cmd=args.wake_cmd,
+        )
+        ok, msg = ensure_vlm_ready(cfg) if args.auto_wake else check_vlm_health(cfg)
         print(f"Health={ok} ({msg})")
         return 0 if ok else 2
     if args.bench:
