@@ -1,0 +1,22 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+      - name: Sync dependencies and run unit tests
+        run: |
+          uv sync --frozen
+          uv run python -m py_compile auto_draw.py auto_upgrade.py avd_lifecycle.py local_vlm_rescue.py world_explorer.py zjcs_cli.py
+          uv run python -m unittest discover -s tests -v
