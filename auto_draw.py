@@ -824,11 +824,41 @@ def _draw_tree(sess: "MaaSession", stats: DrawStats) -> None:
     _claim_bottom_gift_tab(sess, stats, "tree")
 
 
+def _resolve_auto_draw_journal(
+    sess: "MaaSession",
+    journal: Any | None = None,
+    journal_path: Any | None = None,
+) -> Any:
+    from pathlib import Path
+    from maazjcs.agent.draw_quota_journal import QuotaJournal
+
+    if journal is not None:
+        return journal
+    explicit = journal_path or getattr(sess, "quota_journal_path", None)
+    if explicit is not None:
+        return QuotaJournal(Path(explicit))
+    account_tag = re.sub(r"[^A-Za-z0-9._-]+", "_", str(getattr(sess, "address", None) or "default")).strip("_") or "default"
+    default_path = Path.home() / ".local" / "state" / "zjcs-auto" / f"quota-{account_tag}.json"
+    return QuotaJournal(default_path)
+
+
 def run_auto_draw(
     sess: "MaaSession",
     targets: list[str] | None = None,
+    *,
+    journal: Any | None = None,
+    journal_path: Any | None = None,
 ) -> DrawStats:
-    """Drain all zero-diamond gacha, wish, and tree draw tickets safely."""
+    """Drain all zero-diamond gacha, wish, and tree draw tickets safely under an exclusive QuotaJournal lock."""
+    active_journal = _resolve_auto_draw_journal(sess, journal=journal, journal_path=journal_path)
+    with active_journal.exclusive_run():
+        return _run_auto_draw_locked(sess, targets=targets)
+
+
+def _run_auto_draw_locked(
+    sess: "MaaSession",
+    targets: list[str] | None = None,
+) -> DrawStats:
     from zjcs_cli import read_game_stats
 
     all_targets = ["gacha", "wish", "tree"]

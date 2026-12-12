@@ -118,6 +118,38 @@ class TestAutoDraw(unittest.TestCase):
         # Never parse standalone diamond text as draw balance
         self.assertIsNone(parse_merged_left_balance_from_ocr([("5.65万+", (590, 40, 100, 26))]))
 
+    def test_run_auto_draw_enforces_exclusive_quota_journal_lock(self) -> None:
+        from pathlib import Path
+        import tempfile
+        from unittest import mock
+        import auto_draw
+        from maazjcs.agent.draw_quota_journal import QuotaJournal
+
+        class FakeSession:
+            address = "127.0.0.1:16384"
+
+        with tempfile.TemporaryDirectory() as tmp:
+            jpath = Path(tmp) / "quota.json"
+            journal_a = QuotaJournal(jpath)
+            journal_b = QuotaJournal(jpath)
+
+            # While journal_a holds exclusive_run, concurrent run_auto_draw on same journal fails closed before touching home/UI
+            with journal_a.exclusive_run():
+                with mock.patch.object(auto_draw, "go_true_home") as go_home:
+                    with self.assertRaisesRegex(ValueError, "禁止并发抽取"):
+                        auto_draw.run_auto_draw(FakeSession(), targets=[], journal=journal_b)
+                    go_home.assert_not_called()
+
+            # Once lock is released, run_auto_draw acquires lock cleanly and completes
+            fake_cli = type("FakeCli", (), {"read_game_stats": staticmethod(lambda sess, go_home_first=False: {"diamonds": "5.61万", "power": "100"})})
+            with (
+                mock.patch.dict("sys.modules", {"zjcs_cli": fake_cli}),
+                mock.patch.object(auto_draw, "go_true_home", return_value=True),
+            ):
+                stats = auto_draw.run_auto_draw(FakeSession(), targets=["noop"], journal_path=jpath)
+                self.assertFalse(stats.diamond_abort)
+                self.assertIn("unknown_target:noop", stats.notes)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -15,8 +15,26 @@ from contextlib import contextmanager
 from dataclasses import asdict
 from pathlib import Path
 
-from draw_quota_state import (QuotaState, begin_draw, confirm_draw,
-                              start_verified_cycle, advance_verified_cycle, reconcile_manual, validate_state)
+try:
+    from .draw_quota_state import (
+        QuotaState,
+        advance_verified_cycle,
+        begin_draw,
+        confirm_draw,
+        reconcile_manual,
+        start_verified_cycle,
+        validate_state,
+    )
+except ImportError:
+    from draw_quota_state import (
+        QuotaState,
+        advance_verified_cycle,
+        begin_draw,
+        confirm_draw,
+        reconcile_manual,
+        start_verified_cycle,
+        validate_state,
+    )
 
 
 class QuotaJournal:
