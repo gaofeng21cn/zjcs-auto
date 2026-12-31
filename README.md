@@ -94,4 +94,4 @@ uv run python zjcs_cli.py --task Energy --opt "体力选择=砂矿" --opt "体�
 - 日常任务与图像资产底座基于 [long098sdo/MaaZjcs](https://github.com/long098sdo/MaaZjcs)（MIT License）与 [MaaFramework](https://github.com/MaaXYZ/MaaFramework)。
 - 针对上游 `v1.05` 的 `600/1200` 体力上限兼容修复及 `fcntl` 跨平台文件锁已准备向上游提交轻量 PR；若上游维护者对本仓库实现的 **世界探索 (`world_explorer.py`)**、**星海巡游 (`--star-cruise`)** 或 **macOS / CLI 运行方案** 感兴趣并希望合并进上游，非常欢迎联系与共建！
 
-详细玩法攻略、推进演进与完整实测流水见 [docs/PLAYBOOK.md](docs/PLAYBOOK.md)。
+现役自动化策略、反卡死架构与上游补丁台账见 [docs/PLAYBOOK.md](docs/PLAYBOOK.md)，版本演进与实机验收记录见 [docs/ITERATION_HISTORY.md](docs/ITERATION_HISTORY.md)（完整索引：[docs/README.md](docs/README.md)）。

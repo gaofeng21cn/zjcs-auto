@@ -71,4 +71,4 @@ uv run python zjcs_cli.py --preset safe-daily --continue-on-error --timeout 180
 3. **Legendary Gear Protection**: `Equipment` injects `pipeline_override` to skip `ChooseOrangeEquipment` so orange/legendary items are never dismantled.
 4. **Gacha Protection**: Banner pulls default to `0` to preserve gems and tickets.
 
-See [`docs/PLAYBOOK.md`](docs/PLAYBOOK.md) for the full operational playbook and upstream [long098sdo/MaaZjcs](https://github.com/long098sdo/MaaZjcs) (MIT) & [MaaFramework](https://github.com/MaaXYZ/MaaFramework) credits.
+See [`docs/PLAYBOOK.md`](docs/PLAYBOOK.md) ([`docs/README.md`](docs/README.md) index & [`docs/ITERATION_HISTORY.md`](docs/ITERATION_HISTORY.md) milestone log) for the operational playbook and upstream [long098sdo/MaaZjcs](https://github.com/long098sdo/MaaZjcs) (MIT) & [MaaFramework](https://github.com/MaaXYZ/MaaFramework) credits.
