@@ -2,6 +2,9 @@
 """Zero-diamond, zero-RMB auto-draw engine for 《杖剑传说》 (gacha / wish / tree)."""
 from __future__ import annotations
 
+from contextlib import nullcontext
+from datetime import datetime
+import math
 import re
 import time
 from dataclasses import dataclass, field
@@ -83,30 +86,54 @@ class DrawStats:
     notes: list[str] = field(default_factory=list)
 
 
-def parse_diamond_value(raw: str | None) -> float | None:
-    """Parse diamond string like '5.61万' or '56100' into numeric amount."""
+def parse_diamond_with_precision(raw: str | None) -> tuple[float, float] | None:
+    """Parse diamond string into (numeric_value, display_resolution_step)."""
     if not raw or not isinstance(raw, str):
         return None
     clean = raw.strip().replace(",", "").replace(" ", "")
-    m = re.search(r"(\d+(?:\.\d+)?)\s*(万|亿)?", clean)
+    m = re.search(r"(\d+)(?:\.(\d+))?\s*(万|亿)?", clean)
     if not m:
         return None
-    val = float(m.group(1))
-    unit = m.group(2)
-    if unit == "万":
-        val *= 10000.0
-    elif unit == "亿":
-        val *= 100000000.0
-    return val
+    whole, frac, unit = m.group(1), m.group(2) or "", m.group(3)
+    scale = 10000.0 if unit == "万" else 100000000.0 if unit == "亿" else 1.0
+    val = float(f"{whole}.{frac}" if frac else whole) * scale
+    step = (10.0 ** (-len(frac))) * scale
+    if not (math.isfinite(val) and math.isfinite(step)):
+        return None
+    return val, step
+
+
+def parse_diamond_value(raw: str | None) -> float | None:
+    """Parse diamond string like '5.61万' or '56100' into numeric amount."""
+    parsed = parse_diamond_with_precision(raw)
+    return parsed[0] if parsed is not None else None
+
+
+def check_diamonds_status(
+    before_raw: str | None,
+    after_raw: str | None,
+    tolerance: float = 20.0,
+) -> str:
+    """Classify diamond change as 'safe', 'decreased', or 'indeterminate' (fail-closed)."""
+    b_parsed = parse_diamond_with_precision(before_raw)
+    a_parsed = parse_diamond_with_precision(after_raw)
+    if b_parsed is None or a_parsed is None or not math.isfinite(tolerance) or tolerance < 0:
+        return "indeterminate"
+    b_val, b_step = b_parsed
+    a_val, a_step = a_parsed
+    if (b_val - a_val) > tolerance:
+        return "decreased"
+    min_resolution = max(b_step, a_step)
+    # Coarser display units (e.g. '1.00万' step=100, '1.00亿' step=1e6) hide drops > tolerance
+    # unless the displayed reading rose by at least one full resolution step.
+    if min_resolution > tolerance and (a_val - b_val) < min_resolution:
+        return "indeterminate"
+    return "safe"
 
 
 def diamonds_decreased(before_raw: str | None, after_raw: str | None, tolerance: float = 20.0) -> bool:
-    """Return True if parsed diamonds dropped beyond rounding tolerance."""
-    b_val = parse_diamond_value(before_raw)
-    a_val = parse_diamond_value(after_raw)
-    if b_val is None or a_val is None:
-        return False
-    return (b_val - a_val) > tolerance
+    """Fail-closed check: return True if diamonds decreased or safety cannot be proven."""
+    return check_diamonds_status(before_raw, after_raw, tolerance=tolerance) != "safe"
 
 
 def parse_draw_balance_from_ocr(
@@ -586,7 +613,65 @@ def _find_batch_button(
     return None
 
 
-def _draw_gacha(sess: "MaaSession", stats: DrawStats) -> None:
+def _journal_account(sess: "MaaSession") -> str:
+    explicit = getattr(sess, "account", None)
+    if explicit:
+        return str(explicit)
+    return re.sub(r"[^A-Za-z0-9._-]+", "_", str(getattr(sess, "address", None) or "default")).strip("_") or "default"
+
+
+def _journal_prepare_and_begin(
+    active_journal: Any,
+    sess: "MaaSession",
+    items: list[tuple[str, tuple[int, int, int, int]]],
+    activity_keyword: str,
+    pool: str,
+) -> int:
+    from maazjcs.agent.draw_quota_state import MAX_GLOBAL_COUNT
+
+    counter = parse_daily_counter_pair(items, activity_keyword)
+    if counter is None:
+        raise ValueError(f"无法读取今日已{activity_keyword}次数，拒绝点击")
+    current, daily_cap = counter
+    account = _journal_account(sess)
+    now_iso = datetime.now().isoformat()
+    if not active_journal.path.exists():
+        state = active_journal.initialize(account, now_iso, current)
+    else:
+        state = active_journal.read()
+        if state.pending_pool is not None:
+            raise ValueError("上一次抽取结果未确认，禁止重试")
+        previous_date = datetime.fromisoformat(state.cycle).date()
+        current_date = datetime.now().date()
+        if current == 0 and (state.global_count > 0 or previous_date != current_date):
+            state = active_journal.advance_cycle(account, now_iso, current)
+        elif previous_date != current_date:
+            raise ValueError("记录已跨日且今日次数不为零，无法确认各池手动次数")
+    target = min(daily_cap, MAX_GLOBAL_COUNT)
+    active_journal.begin(account, state.cycle, current, pool, target)
+    return current
+
+
+def _journal_confirm_after_draw(
+    active_journal: Any,
+    sess: "MaaSession",
+    activity_keyword: str,
+    previous_count: int,
+) -> int:
+    _, post_items, _ = _snap(sess)
+    post_counter = parse_daily_counter_pair(post_items, activity_keyword)
+    if post_counter is None or post_counter[0] != previous_count + 1:
+        raise ValueError(f"抽取后未能确认今日已{activity_keyword}次数恰好+1，已保留待确认记录")
+    active_journal.confirm(post_counter[0])
+    return post_counter[0]
+
+
+def _draw_gacha(
+    sess: "MaaSession",
+    stats: DrawStats,
+    *,
+    active_journal: Any | None = None,
+) -> None:
     from world_explorer import _template_match
 
     if not _open_home_building(
@@ -620,7 +705,8 @@ def _draw_gacha(sess: "MaaSession", stats: DrawStats) -> None:
             bal = _read_tight_draw_balance(sess, frame, items, TIGHT_BAL_LEFT_ROI)
             if bal is None:
                 bal = _parse_gacha_card_balance(items, card_xy[0])
-            avail = [b for b in (10, 1) if _find_batch_button(items, "扭蛋", b, (1040, 1160)) is not None]
+            allowed_batches = (1,) if active_journal is not None else (10, 1)
+            avail = [b for b in allowed_batches if _find_batch_button(items, "扭蛋", b, (1040, 1160)) is not None]
             batch = choose_draw_batch(bal, 10, avail)
             if batch is None:
                 stats.notes.append(f"gacha:{key}:done(bal={bal})")
@@ -629,11 +715,16 @@ def _draw_gacha(sess: "MaaSession", stats: DrawStats) -> None:
             btn = _find_batch_button(items, "扭蛋", batch, (1040, 1160))
             if not btn:
                 break
+            prev_count = None
+            if active_journal is not None:
+                prev_count = _journal_prepare_and_begin(active_journal, sess, items, "扭蛋", f"gacha:{key}")
             _tap(sess, *btn, jitter=2)
             if not _wait_draw_result_and_return(
                 sess, stats, f"gacha_{key}", ("时光扭蛋机", "今日已扭蛋"), ready_markers=("扭蛋1次",)
             ):
                 break
+            if active_journal is not None and prev_count is not None:
+                _journal_confirm_after_draw(active_journal, sess, "扭蛋", prev_count)
             stats.gacha_draws[key] += batch
             print(f"[AutoDraw:gacha] {label} +{batch} (bal {bal} -> ~{bal - batch * 10})", flush=True)
             _claim_top_left_milestones(sess, stats, "gacha")
@@ -657,18 +748,24 @@ def _draw_gacha(sess: "MaaSession", stats: DrawStats) -> None:
                 cur_bal = _read_tight_draw_balance(sess, ep_frame, ep_items, TIGHT_BAL_LEFT_ROI) or _read_tight_draw_balance(
                     sess, ep_frame, ep_items, TIGHT_BAL_RIGHT_ROI
                 )
-                avail = [b for b in (10, 1) if _find_batch_button(ep_items, "扭蛋", b, (1040, 1160)) is not None]
+                allowed_batches = (1,) if active_journal is not None else (10, 1)
+                avail = [b for b in allowed_batches if _find_batch_button(ep_items, "扭蛋", b, (1040, 1160)) is not None]
                 batch = choose_draw_batch(cur_bal, 10, avail)
                 if batch is None:
                     break
                 btn = _find_batch_button(ep_items, "扭蛋", batch, (1040, 1160))
                 if not btn:
                     break
+                prev_count = None
+                if active_journal is not None:
+                    prev_count = _journal_prepare_and_begin(active_journal, sess, ep_items, "扭蛋", "gacha:element")
                 _tap(sess, *btn, jitter=2)
                 if not _wait_draw_result_and_return(
                     sess, stats, "gacha_element", ("扭蛋", "时光扭蛋机"), ready_markers=("扭蛋1次",)
                 ):
                     break
+                if active_journal is not None and prev_count is not None:
+                    _journal_confirm_after_draw(active_journal, sess, "扭蛋", prev_count)
                 stats.gacha_draws["element"] += batch
         else:
             stats.notes.append(f"gacha:element:skip(bal={elem_bal})")
@@ -720,7 +817,12 @@ def _select_wish_pool(sess: "MaaSession", pool_key: str) -> bool:
     return matches_wish_pool(final_j, pool_key)
 
 
-def _draw_wish(sess: "MaaSession", stats: DrawStats) -> None:
+def _draw_wish(
+    sess: "MaaSession",
+    stats: DrawStats,
+    *,
+    active_journal: Any | None = None,
+) -> None:
     if not _open_wish_statue(sess):
         stats.notes.append("wish:open_failed")
         return
@@ -742,8 +844,10 @@ def _draw_wish(sess: "MaaSession", stats: DrawStats) -> None:
             if _dismiss_draw_spend_guard(sess, items, joined, stats, f"wish_{pool_key}"):
                 break
             bal = _read_tight_draw_balance(sess, w_frame, items, bal_roi)
-            # Use (10, 1) batches to avoid in-game 100x confirmation dialogs tripping spend guards
-            avail = [b for b in (10, 1) if _find_batch_button(items, "祈愿", b, (930, 1030)) is not None]
+            # Use (10, 1) batches to avoid in-game 100x confirmation dialogs tripping spend guards;
+            # enforce single-draw batches when recording per-draw QuotaJournal state.
+            allowed_batches = (1,) if active_journal is not None else (10, 1)
+            avail = [b for b in allowed_batches if _find_batch_button(items, "祈愿", b, (930, 1030)) is not None]
             batch = choose_draw_batch(bal, unit_cost, avail)
             if batch is None:
                 stats.notes.append(f"wish:{pool_key}:done(bal={bal})")
@@ -751,11 +855,16 @@ def _draw_wish(sess: "MaaSession", stats: DrawStats) -> None:
             btn = _find_batch_button(items, "祈愿", batch, (930, 1030))
             if not btn:
                 break
+            prev_count = None
+            if active_journal is not None:
+                prev_count = _journal_prepare_and_begin(active_journal, sess, items, "祈愿", f"wish:{pool_key}")
             _tap(sess, *btn, jitter=2)
             if not _wait_draw_result_and_return(
                 sess, stats, f"wish_{pool_key}", ("祈愿", "友情币", "传说技能"), ready_markers=("祈愿1次",)
             ):
                 break
+            if active_journal is not None and prev_count is not None:
+                _journal_confirm_after_draw(active_journal, sess, "祈愿", prev_count)
             stats.wish_draws[pool_key] += batch
             print(f"[AutoDraw:wish] {label} +{batch} (bal {bal} -> ~{bal - batch * unit_cost})", flush=True)
             _claim_top_left_milestones(sess, stats, f"wish_{pool_key}")
@@ -788,7 +897,12 @@ def _open_tree_draw(sess: "MaaSession") -> bool:
     return "结缘1次" in j2 or "幻兽结缘" in j2
 
 
-def _draw_tree(sess: "MaaSession", stats: DrawStats) -> None:
+def _draw_tree(
+    sess: "MaaSession",
+    stats: DrawStats,
+    *,
+    active_journal: Any | None = None,
+) -> None:
     if not _open_tree_draw(sess):
         stats.notes.append("tree:open_failed")
         return
@@ -803,8 +917,10 @@ def _draw_tree(sess: "MaaSession", stats: DrawStats) -> None:
         bal = _read_tight_draw_balance(sess, t_frame, items, TIGHT_BAL_LEFT_ROI)
         counter = parse_daily_counter_pair(items, "结缘")
         rem_cap = (counter[1] - counter[0]) if counter else None
-        # Use (10, 1) batches to avoid 100x secondary confirmation modals
-        avail = [b for b in (10, 1) if _find_batch_button(items, "结缘", b, (1040, 1160)) is not None]
+        # Use (10, 1) batches to avoid 100x secondary confirmation modals;
+        # enforce single-draw batches when recording per-draw QuotaJournal state.
+        allowed_batches = (1,) if active_journal is not None else (10, 1)
+        avail = [b for b in allowed_batches if _find_batch_button(items, "结缘", b, (1040, 1160)) is not None]
         batch = choose_draw_batch(bal, 1, avail, remaining_daily_cap=rem_cap)
         if batch is None:
             stats.notes.append(f"tree:done(bal={bal},cap={counter})")
@@ -812,11 +928,16 @@ def _draw_tree(sess: "MaaSession", stats: DrawStats) -> None:
         btn = _find_batch_button(items, "结缘", batch, (1040, 1160))
         if not btn:
             break
+        prev_count = None
+        if active_journal is not None:
+            prev_count = _journal_prepare_and_begin(active_journal, sess, items, "结缘", "tree")
         _tap(sess, *btn, jitter=2)
         if not _wait_draw_result_and_return(
             sess, stats, "tree", ("幻兽结缘", "结缘1次"), ready_markers=("结缘1次",)
         ):
             break
+        if active_journal is not None and prev_count is not None:
+            _journal_confirm_after_draw(active_journal, sess, "结缘", prev_count)
         stats.tree_draws += batch
         print(f"[AutoDraw:tree] 幻兽结缘 +{batch} (bal {bal} -> ~{bal - batch})", flush=True)
         _claim_top_left_milestones(sess, stats, "tree")
@@ -837,9 +958,25 @@ def _resolve_auto_draw_journal(
     explicit = journal_path or getattr(sess, "quota_journal_path", None)
     if explicit is not None:
         return QuotaJournal(Path(explicit))
-    account_tag = re.sub(r"[^A-Za-z0-9._-]+", "_", str(getattr(sess, "address", None) or "default")).strip("_") or "default"
+    account_tag = _journal_account(sess)
     default_path = Path.home() / ".local" / "state" / "zjcs-auto" / f"quota-{account_tag}.json"
     return QuotaJournal(default_path)
+
+
+def _activity_journal_for(active_journal: Any | None, name: str, target_count: int) -> tuple[Any | None, bool]:
+    """Keep single-target runs on active_journal; isolate distinct game counters when multiple activities run."""
+    if active_journal is None:
+        return None, False
+    from maazjcs.agent.draw_quota_journal import QuotaJournal
+
+    if not isinstance(active_journal, QuotaJournal):
+        return active_journal, False
+    sibling = QuotaJournal(
+        active_journal.path.with_name(f"{active_journal.path.stem}.{name}{active_journal.path.suffix}")
+    )
+    if target_count == 1 and not sibling.path.exists():
+        return active_journal, False
+    return sibling, True
 
 
 def run_auto_draw(
@@ -852,12 +989,14 @@ def run_auto_draw(
     """Drain all zero-diamond gacha, wish, and tree draw tickets safely under an exclusive QuotaJournal lock."""
     active_journal = _resolve_auto_draw_journal(sess, journal=journal, journal_path=journal_path)
     with active_journal.exclusive_run():
-        return _run_auto_draw_locked(sess, targets=targets)
+        return _run_auto_draw_locked(sess, targets=targets, active_journal=active_journal)
 
 
 def _run_auto_draw_locked(
     sess: "MaaSession",
     targets: list[str] | None = None,
+    *,
+    active_journal: Any | None = None,
 ) -> DrawStats:
     from zjcs_cli import read_game_stats
 
@@ -877,21 +1016,33 @@ def _run_auto_draw_locked(
         "wish": _draw_wish,
         "tree": _draw_tree,
     }
+    valid_target_count = sum(1 for name in selected if name in handlers)
     for name in selected:
         fn = handlers.get(name)
         if fn is None:
             stats.notes.append(f"unknown_target:{name}")
             continue
-        fn(sess, stats)
+        act_journal, needs_lock = _activity_journal_for(active_journal, name, valid_target_count)
+        ctx = act_journal.exclusive_run() if needs_lock and act_journal is not None else nullcontext()
+        with ctx:
+            fn(sess, stats, active_journal=act_journal)
         go_true_home(sess)
         cur_stats = read_game_stats(sess, go_home_first=False)
-        if diamonds_decreased(start_diamonds, cur_stats.get("diamonds")):
+        diamond_status = check_diamonds_status(start_diamonds, cur_stats.get("diamonds"))
+        if diamond_status != "safe":
             stats.diamond_abort = True
-            stats.notes.append(f"diamond_abort_after:{name}:{start_diamonds}->{cur_stats.get('diamonds')}")
-            print(
-                f"[AutoDraw] CRITICAL SAFETY ABORT: diamonds dropped {start_diamonds}->{cur_stats.get('diamonds')}!",
-                flush=True,
-            )
+            if diamond_status == "decreased":
+                stats.notes.append(f"diamond_abort_after:{name}:{start_diamonds}->{cur_stats.get('diamonds')}")
+                print(
+                    f"[AutoDraw] CRITICAL SAFETY ABORT: diamonds dropped {start_diamonds}->{cur_stats.get('diamonds')}!",
+                    flush=True,
+                )
+            else:
+                stats.notes.append(f"diamond_unverifiable_after:{name}:{start_diamonds}->{cur_stats.get('diamonds')}")
+                print(
+                    f"[AutoDraw] FAIL-CLOSED ABORT: diamonds unverifiable {start_diamonds}->{cur_stats.get('diamonds')}!",
+                    flush=True,
+                )
             break
 
     go_true_home(sess)

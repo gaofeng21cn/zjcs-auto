@@ -8,6 +8,9 @@ from dataclasses import dataclass, replace
 from datetime import datetime
 
 
+MAX_GLOBAL_COUNT = 10000
+
+
 @dataclass(frozen=True)
 class QuotaState:
     account: str
@@ -20,7 +23,7 @@ class QuotaState:
 def validate_state(state: QuotaState) -> None:
     if (not isinstance(state, QuotaState) or not isinstance(state.account, str) or not state.account
             or not isinstance(state.cycle, str) or not state.cycle
-            or type(state.global_count) is not int or not 0 <= state.global_count <= 10000
+            or type(state.global_count) is not int or not 0 <= state.global_count <= MAX_GLOBAL_COUNT
             or not isinstance(state.pool_counts, dict)
             or any(not isinstance(key, str) or not key or type(value) is not int or value < 0
                    for key, value in state.pool_counts.items())
@@ -37,9 +40,11 @@ def begin_draw(state: QuotaState, account: str, cycle: str, observed: int,
         raise ValueError('账号或游戏刷新周期不一致')
     if state.pending_pool is not None:
         raise ValueError('上一次抽取结果未确认，禁止重试')
+    if state.global_count >= MAX_GLOBAL_COUNT:
+        raise ValueError('已达到每日最大抽取总次数')
     if type(observed) is not int or observed != state.global_count:
         raise ValueError('游戏总次数有未归属的变化，停止而非猜测池子')
-    if not isinstance(pool, str) or not pool or type(target) is not int or not 0 <= target <= 10000:
+    if not isinstance(pool, str) or not pool or type(target) is not int or not 0 <= target <= MAX_GLOBAL_COUNT:
         raise ValueError('池子或目标次数无效')
     if state.pool_counts.get(pool, 0) >= target:
         raise ValueError('该池已达到设置次数')
@@ -48,11 +53,14 @@ def begin_draw(state: QuotaState, account: str, cycle: str, observed: int,
 
 def confirm_draw(state: QuotaState, observed: int) -> QuotaState:
     validate_state(state)
-    if state.pending_pool is None or type(observed) is not int or observed != state.global_count + 1:
+    if (state.pending_pool is None or type(observed) is not int
+            or observed != state.global_count + 1 or observed > MAX_GLOBAL_COUNT):
         raise ValueError('未确认游戏次数恰好增加一次')
     counts = dict(state.pool_counts)
     counts[state.pending_pool] = counts.get(state.pending_pool, 0) + 1
-    return replace(state, global_count=observed, pool_counts=counts, pending_pool=None)
+    result = replace(state, global_count=observed, pool_counts=counts, pending_pool=None)
+    validate_state(result)
+    return result
 
 
 def start_verified_cycle(account: str, cycle: str, observed: int) -> QuotaState:
@@ -87,7 +95,7 @@ def reconcile_manual(state: QuotaState, account: str, cycle: str, observed: int,
     validate_state(state)
     if state.pending_pool is not None or account != state.account or cycle != state.cycle:
         raise ValueError('账号、刷新周期或待确认抽取不允许手动核对')
-    if type(observed) is not int or not state.global_count <= observed <= 10000:
+    if type(observed) is not int or not state.global_count <= observed <= MAX_GLOBAL_COUNT:
         raise ValueError('游戏总次数无效')
     if (not isinstance(additions, dict) or not set(additions).issubset(allowed_pools)
             or any(type(value) is not int or value < 0 for value in additions.values())
